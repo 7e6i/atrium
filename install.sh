@@ -323,11 +323,16 @@ HAS_EXISTING=0
 if [ -f "$COMPONENTS_REGISTRY" ]; then HAS_EXISTING=1; fi
 
 ask_component() {
-  prompt="$1"; default="$2"; answer="$default"
+  prompt="$1"; default="$2"; answer=""
   if [ "$HAVE_TTY" -eq 1 ]; then
-    printf '\n%s [%s] ' "$prompt" "$default" >/dev/tty
-    read -r answer </dev/tty || answer="$default"
+    if [ "$default" = 1 ]; then
+      printf '\n%s [Y/n] ' "$prompt" >/dev/tty
+    else
+      printf '\n%s [y/N] ' "$prompt" >/dev/tty
+    fi
+    read -r answer </dev/tty || answer=""
   fi
+  [ -n "$answer" ] || answer="$default"
   case "$answer" in
     1|y|Y|yes|YES|true|TRUE) COMPONENT_ANSWER=1 ;;
     0|n|N|no|NO|false|FALSE) COMPONENT_ANSWER=0 ;;

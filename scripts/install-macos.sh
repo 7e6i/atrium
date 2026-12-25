@@ -85,9 +85,16 @@ DEV_BIN="${ATRIUM_DEV_BIN:-$BIN_DIR/atrium-dev}"
 
 ask_yn() {
   prompt="$1"; default="$2"; answer=""
-  if [ -t 0 ]; then printf '%s [%s] ' "$prompt" "$default"; read -r answer; fi
+  if [ -t 0 ]; then
+    if [ "$default" = 1 ]; then printf '%s [Y/n] ' "$prompt"; else printf '%s [y/N] ' "$prompt"; fi
+    read -r answer
+  fi
   [ -n "$answer" ] || answer="$default"
-  case "$answer" in y|Y|yes|1|true) ANSWER=1 ;; *) ANSWER=0 ;; esac
+  case "$answer" in
+    y|Y|yes|YES|1|true|TRUE) ANSWER=1 ;;
+    n|N|no|NO|0|false|FALSE) ANSWER=0 ;;
+    *) ANSWER="$default" ;;
+  esac
 }
 
 client=0; storage=0; server=0; gui=0; client_dev=0; storage_dev=0; server_dev=0
