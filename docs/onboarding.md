@@ -34,7 +34,8 @@ cleanly if run without it. When the components finish starting, the admin UI
 is reachable at `http://<server-host>:7361`.
 
 To add another server to an existing mesh, use the **Add server** dialog in the
-Server tab and run its generated command on the new machine (or pass the same
+Server tab. It mints a short-lived single-server enrollment token bound to your
+admin account; run the generated command on the new machine (or pass the same
 values yourself):
 
 ```sh

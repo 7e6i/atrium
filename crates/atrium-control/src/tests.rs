@@ -2139,3 +2139,123 @@ async fn invites_allow_client_account_onboarding() {
         .await;
     assert_eq!(code, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn enrollment_tokens_are_admin_bound_and_claim_one_server() {
+    let server = spawn_control("http://127.0.0.1:1").await;
+    let mut alice = Http::new(&server.base);
+    setup_admin(&mut alice, "alice", "password123").await;
+
+    // Promote bob to a second administrator through an admin invite.
+    let (code, inv) = alice.post("/api/invites", json!({"role": "admin"})).await;
+    assert_eq!(code, StatusCode::OK, "{inv}");
+    let inv_token = inv["invite"]["token"].as_str().unwrap().to_string();
+    let mut bob = Http::new(&server.base);
+    let (code, body) = bob
+        .post(
+            "/api/auth/register",
+            json!({"username": "bob", "password": "password123", "invite_code": inv_token}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+
+    // Each admin mints tokens bound to themselves.
+    let (code, alice_token_body) = alice.post("/api/enrollment-tokens", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{alice_token_body}");
+    let alice_token = alice_token_body["token"].as_str().unwrap().to_string();
+    assert_eq!(alice_token_body["owner"], "alice");
+    assert!(alice_token.starts_with("ame_"));
+
+    let (code, bob_token_body) = bob.post("/api/enrollment-tokens", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{bob_token_body}");
+    let bob_token = bob_token_body["token"].as_str().unwrap().to_string();
+    assert_eq!(bob_token_body["owner"], "bob");
+    assert_ne!(alice_token, bob_token);
+
+    // Members cannot mint enrollment tokens.
+    let (_, carol_invite) = alice.post("/api/invites", json!({"role": "member"})).await;
+    let carol_invite_token = carol_invite["invite"]["token"].as_str().unwrap().to_string();
+    let mut carol = Http::new(&server.base);
+    let (code, body) = carol
+        .post(
+            "/api/auth/register",
+            json!({"username": "carol", "password": "password123", "invite_code": carol_invite_token}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let (code, _) = carol.post("/api/enrollment-tokens", json!({})).await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    // Mesh join returns the admin bound to the token.
+    let (code, joined) = Http::new(&server.base)
+        .post("/api/mesh/join", json!({"token": alice_token}))
+        .await;
+    assert_eq!(code, StatusCode::OK, "{joined}");
+    assert_eq!(joined["owner"], "alice");
+    let (code, joined_bob) = Http::new(&server.base)
+        .post("/api/mesh/join", json!({"token": bob_token}))
+        .await;
+    assert_eq!(code, StatusCode::OK, "{joined_bob}");
+    assert_eq!(joined_bob["owner"], "bob");
+
+    // First server node registration claims the token and overrides any
+    // client-supplied owner with the token's admin.
+    let defaults = json!({
+        "node_id": "node-a",
+        "owner": "bob",
+        "location": "default",
+        "storage_dir": "/tmp/node-a",
+        "bind_host": "0.0.0.0",
+        "bind_port": 7363,
+    });
+    let register_body = json!({
+        "id": "node-a",
+        "name": "node-a",
+        "hostname": "node-a-host",
+        "version": "test",
+        "token": alice_token,
+        "defaults": defaults,
+    });
+    let (code, registered) = Http::new(&server.base)
+        .post("/api/nodes/register", register_body.clone())
+        .await;
+    assert_eq!(code, StatusCode::OK, "{registered}");
+    assert_eq!(registered["desired"]["owner"], "alice");
+
+    // Same node may re-register with the same token, another node cannot.
+    let (code, again) = Http::new(&server.base)
+        .post("/api/nodes/register", register_body)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{again}");
+    let (code, _) = Http::new(&server.base)
+        .post(
+            "/api/nodes/register",
+            json!({
+                "id": "node-b",
+                "name": "node-b",
+                "hostname": "node-b-host",
+                "version": "test",
+                "token": alice_token,
+                "defaults": {
+                    "node_id": "node-b",
+                    "owner": "alice",
+                    "location": "default",
+                    "storage_dir": "/tmp/node-b",
+                    "bind_host": "0.0.0.0",
+                    "bind_port": 7363,
+                },
+            }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    // Revoked tokens cannot be used to initialize a server.
+    let (code, _) = alice
+        .delete(&format!("/api/enrollment-tokens/{alice_token}"))
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, _) = Http::new(&server.base)
+        .post("/api/mesh/join", json!({"token": alice_token}))
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+}

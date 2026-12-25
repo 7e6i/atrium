@@ -26,6 +26,9 @@ const rqliteBusy = ref('')
 const edgeNodes = ref<any[]>([])
 const edgeBusy = ref('')
 const addServerOpen = ref(false)
+const serverEnrollment = ref<any>(null)
+const serverEnrollmentBusy = ref(false)
+const serverEnrollmentError = ref('')
 const ingress = reactive({
   mode: 'none',
   hostname: '',
@@ -137,7 +140,11 @@ const installScriptUrl = 'https://raw.githubusercontent.com/7e6i/atrium/main/ins
 const installScriptUrlWindows = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1'
 const localOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
 const addServerMeshUrl = computed(() => (mesh.value?.control_url || localOrigin).trim().replace(/\/+$/, ''))
-const addServerJoinToken = computed(() => mesh.value?.join_token || '<join-token>')
+const addServerJoinToken = computed(() => serverEnrollment.value?.token || '<enrollment-token>')
+const addServerOwner = computed(() => serverEnrollment.value?.owner || '')
+const addServerExpiry = computed(() =>
+  serverEnrollment.value?.expires_at ? new Date(serverEnrollment.value.expires_at * 1000).toLocaleString() : '',
+)
 const addServerInstallCommand = `curl -fsSL ${installScriptUrl} | ATRIUM_SKIP_SETUP=1 sh`
 const addServerCommand = computed(
   () =>
@@ -150,6 +157,20 @@ const addServerCommandWindows = computed(
     `& "$env:LOCALAPPDATA\\atrium\\bin\\atrium.exe" setup --preset server ` +
     `--mesh-url ${addServerMeshUrl.value} --join-token ${addServerJoinToken.value}`,
 )
+
+async function openAddServer() {
+  addServerOpen.value = true
+  serverEnrollment.value = null
+  serverEnrollmentError.value = ''
+  serverEnrollmentBusy.value = true
+  try {
+    serverEnrollment.value = await api.createEnrollmentToken({})
+  } catch (err: any) {
+    serverEnrollmentError.value = err.message || 'Could not create an enrollment token.'
+  } finally {
+    serverEnrollmentBusy.value = false
+  }
+}
 
 function roleName(role: string): string {
   return role === 'admin' ? 'Admin' : 'User'
@@ -308,8 +329,8 @@ onMounted(() => {
       <button
         class="btn btn-primary"
         type="button"
-        :disabled="!mesh || !mesh.join_token"
-        @click="addServerOpen = true"
+        :disabled="!mesh"
+        @click="openAddServer"
       >
         + Add server
       </button>
@@ -497,29 +518,42 @@ onMounted(() => {
         <div class="modal-body">
           <p class="card-desc">
             On the new server machine (joined to your tailnet), install the Atrium binary, then run
-            setup with the mesh URL and join token filled in below. The new server joins the rqlite
-            cluster as a non-voting replica, receives the existing mesh metadata, and serves the same
-            control plane and coordinator.
+            setup with the mesh URL and the single-server enrollment token generated for your
+            account. The new server joins the rqlite cluster as a non-voting replica, receives the
+            existing mesh metadata, and is automatically owned by you.
           </p>
-          <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Linux / macOS</h3>
-          <p class="hint" style="margin: 0 0 6px">1. Install the binary:</p>
-          <CodeBlock :code="addServerInstallCommand" />
-          <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server:</p>
-          <CodeBlock :code="addServerCommand" />
-          <h3 class="card-title" style="font-size: 13px; margin: 16px 0 6px">Windows</h3>
-          <p class="hint" style="margin: 0 0 6px">1. Install the binary (PowerShell):</p>
-          <CodeBlock :code="addServerInstallWindows" />
-          <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server (elevated PowerShell):</p>
-          <CodeBlock :code="addServerCommandWindows" />
-          <p class="hint" style="margin-top: 12px">
-            Mesh: <code>{{ addServerMeshUrl }}</code> · join token:
-            <code>{{ addServerJoinToken }}</code>
+          <div v-if="serverEnrollmentError" class="banner bad" style="margin-top: 12px">
+            {{ serverEnrollmentError }}
+            <button class="btn btn-xs" type="button" @click="openAddServer">Retry</button>
+          </div>
+          <p v-if="serverEnrollmentBusy" class="hint" style="margin-top: 12px">
+            Generating enrollment token for <strong>{{ props.user }}</strong>…
           </p>
-          <p class="hint">
-            Once the server is online, promote it from a non-voting rqlite replica to a voting member
-            under <strong>RQLite metadata</strong> if you want it to count toward the metadata quorum.
-            Keep the voter count at an odd number (1, 3, 5).
-          </p>
+          <template v-if="serverEnrollment">
+            <p class="hint" style="margin-top: 12px">
+              Enrollment token owner: <strong>{{ addServerOwner }}</strong>
+              <span v-if="addServerExpiry"> · expires {{ addServerExpiry }}</span>
+              · single-server claim
+            </p>
+            <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Linux / macOS</h3>
+            <p class="hint" style="margin: 0 0 6px">1. Install the binary:</p>
+            <CodeBlock :code="addServerInstallCommand" />
+            <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server:</p>
+            <CodeBlock :code="addServerCommand" />
+            <h3 class="card-title" style="font-size: 13px; margin: 16px 0 6px">Windows</h3>
+            <p class="hint" style="margin: 0 0 6px">1. Install the binary (PowerShell):</p>
+            <CodeBlock :code="addServerInstallWindows" />
+            <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server (elevated PowerShell):</p>
+            <CodeBlock :code="addServerCommandWindows" />
+            <p class="hint" style="margin-top: 12px">
+              Mesh: <code>{{ addServerMeshUrl }}</code>
+            </p>
+            <p class="hint">
+              Once the server is online, promote it from a non-voting rqlite replica to a voting member
+              under <strong>RQLite metadata</strong> if you want it to count toward the metadata quorum.
+              Keep the voter count at an odd number (1, 3, 5).
+            </p>
+          </template>
         </div>
         <div class="modal-foot">
           <span></span>

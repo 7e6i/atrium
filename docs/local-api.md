@@ -29,6 +29,7 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 | PUT | `/api/users/{name}` | Admin-only: change a user role (`{"role":"admin"|"member"}`); cannot demote the last administrator |
 | GET/POST/DELETE | `/api/invites`, `/api/invites/{token}` | Admin-only: list/create/revoke single-use account invite codes |
 | POST | `/api/auth/register` | Create an account using an admin-issued invite code |
+| GET/POST/DELETE | `/api/enrollment-tokens`, `/api/enrollment-tokens/{token}` | Admin-only: mint/list/revoke per-admin single-server enrollment tokens |
 | GET | `/api/storage/summary` | Nodes, repository count/bytes, quota, warnings |
 | GET | `/api/quota` | Quota accounts; `/api/quota/device/{id}` is used by nodes |
 

@@ -2,6 +2,7 @@ pub mod assets;
 pub mod auth;
 pub mod client;
 pub mod components;
+pub mod enrollment;
 pub use atrium_rqlite as db;
 pub mod nodes;
 pub mod edge;
@@ -160,6 +161,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/auth/setup", post(auth::auth_setup_handler))
         .route("/api/auth/login", post(auth::auth_login_handler))
         .route("/api/auth/register", post(invites::register_handler))
+        .route(
+            "/api/enrollment-tokens",
+            get(enrollment::list_enrollment_tokens_handler)
+                .post(enrollment::create_enrollment_token_handler),
+        )
+        .route(
+            "/api/enrollment-tokens/:token",
+            delete(enrollment::revoke_enrollment_token_handler),
+        )
         .route("/api/auth/logout", post(auth::auth_logout_handler))
         .route(
             "/api/invites",

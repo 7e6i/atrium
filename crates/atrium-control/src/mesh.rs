@@ -576,13 +576,17 @@ pub async fn mesh_join_handler(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let config = load_mesh_config(&state, &headers);
-    let expected = config["join_token"].as_str().unwrap_or("");
-    let supplied = body["token"].as_str().unwrap_or("");
-    if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-        return Err(ApiError::forbidden("Invalid mesh join token"));
-    }
+    let supplied = body["token"].as_str().unwrap_or("").trim();
     let server_join = server_join_info(&state);
-    let owner = join_token_owner(&state, &config);
+    let owner = if let Some(owner) = crate::enrollment::validate_for_join(&state, supplied)? {
+        owner
+    } else {
+        let expected = config["join_token"].as_str().unwrap_or("");
+        if expected.is_empty() || !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+            return Err(ApiError::forbidden("Invalid mesh join token"));
+        }
+        join_token_owner(&state, &config)
+    };
     Ok(Json(json!({
         "ok": true,
         "mesh": public_mesh_config(&config),

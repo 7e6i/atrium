@@ -157,6 +157,10 @@ export const api = {
   deleteNode: (id: string) =>
     request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   users: () => request('/api/users'),
+  enrollmentTokens: () => request('/api/enrollment-tokens'),
+  createEnrollmentToken: (body: unknown = {}) => post('/api/enrollment-tokens', body),
+  deleteEnrollmentToken: (token: string) =>
+    request(`/api/enrollment-tokens/${encodeURIComponent(token)}`, { method: 'DELETE' }),
   invites: () => request('/api/invites'),
   createInvite: (body: unknown) => post('/api/invites', body),
   deleteInvite: (token: string) =>
