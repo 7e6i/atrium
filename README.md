@@ -14,7 +14,7 @@ Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
 **Linux / macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh
 ```
 
 **Windows** (PowerShell as Administrator) — joins an existing mesh
@@ -41,14 +41,12 @@ On Linux the installer offers independent components:
   `--server` / `--components server,storage`; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-On Linux the installer writes **system-wide** systemd units in
-`/etc/systemd/system` by default, running as you via `User=`, and prompts for
-sudo before installing. If you cancel the sudo prompt / it cannot authenticate,
-it falls back to per-user units in `~/.config/systemd/user` and enables linger
-so they run after logout. Use `--user-services` to opt into per-user units, or
-re-run with `--system-services` later to migrate user units to system services.
-The selection is persisted in `~/.config/atrium/components.json`. Add or remove
-components later:
+The installer requires root/Administrator privileges and exits with an error
+if not run via sudo/elevated PowerShell. On Linux it writes system-wide systemd
+units in `/etc/systemd/system` (running as you via `User=`), preserving your
+home directory and file ownership when invoked via `sudo`. The selection is
+persisted in `~/.config/atrium/components.json`. Add or remove components
+later:
 
 ```bash
 atrium components status
@@ -96,7 +94,7 @@ mesh UI (or pass `--mesh-url`, `--owner`, `--token` and `--location`).
 ### Upgrade or reset a test mesh
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | ATRIUM_UPGRADE=1 sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo ATRIUM_UPGRADE=1 sh
 atrium upgrade            # or, from an installed binary; --channel dev for dev builds
 atrium --version          # CalVer, e.g. 2026.12.23.57
 

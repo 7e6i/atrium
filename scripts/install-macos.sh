@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Atrium installer for macOS (launchd system LaunchDaemons by default, or
-# per-user LaunchAgents with --user-services).
+# Atrium installer for macOS (system LaunchDaemons; run with sudo).
 # Components: client (default on), storage (default on), server (default off),
 # plus optional dev copies: client-dev, storage-dev, server-dev (ports +100).
 #
@@ -11,10 +10,26 @@
 # Server needs rqlited on PATH (e.g. built from rqlite source or brew).
 set -euo pipefail
 
+if [ "$(id -u)" -ne 0 ]; then
+  printf 'error: this installer must be run as root via sudo.\n' >&2
+  printf 'Re-run with: sudo scripts/install-macos.sh\n' >&2
+  exit 1
+fi
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+  TARGET_USER="$SUDO_USER"
+else
+  TARGET_USER="$(id -un)"
+fi
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || id -gn)"
+export HOME="$TARGET_HOME"
+export USER="$TARGET_USER"
+export LOGNAME="$TARGET_USER"
+
 COMPONENTS="${ATRIUM_COMPONENTS:-}"
 PRESET="${ATRIUM_PRESET:-}"
-SERVICE_SCOPE="${ATRIUM_SERVICE_SCOPE:-}"
-UPGRADE_ONLY=0
 FLAG_CLIENT=""; FLAG_STORAGE=""; FLAG_SERVER=""; FLAG_DEV=""; FLAG_GUI=""
 MESH_URL="${ATRIUM_MESH_URL:-}"
 OWNER="${ATRIUM_OWNER:-default}"
@@ -28,6 +43,13 @@ BIN_DIR="${ATRIUM_BIN_DIR:-$HOME/.local/bin}"
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+fix_ownership() {
+  [ "${TARGET_USER:-root}" != "root" ] || return 0
+  for p in "${BIN_DIR:-}" "${CONFIG_DIR:-}" "${SERVER_CONFIG:-}" "${DEV_SERVER_CONFIG:-}" "${SYNC_DIR:-}" "${STORAGE_DIR:-}" "$HOME/Atrium-dev" "$HOME/atrium-data-dev" "${LOG_DIR:-}"; do
+    [ -n "$p" ] && [ -e "$p" ] && chown -R "$TARGET_USER:${TARGET_GROUP:-$TARGET_USER}" "$p" 2>/dev/null || true
+  done
+}
+trap fix_ownership EXIT
 
 while [ $# -gt 0 ]; do
   arg="$1"; shift
@@ -60,11 +82,7 @@ while [ $# -gt 0 ]; do
     --storage-gb) STORAGE_GB="${1:-}"; shift ;;
     --server-config=*) SERVER_CONFIG="${arg#--server-config=}" ;;
     --server-config) SERVER_CONFIG="${1:-}"; shift ;;
-    --upgrade) UPGRADE_ONLY=1 ;;
-    --system-services|--system) SERVICE_SCOPE=system ;;
-    --user-services|--user) SERVICE_SCOPE=user ;;
-    --service-scope=*) SERVICE_SCOPE="${arg#--service-scope=}" ;;
-    --service-scope) SERVICE_SCOPE="${1:-}"; shift ;;
+    --upgrade) as_root launchctl kickstart -k system/net.atrium.client 2>/dev/null || true ;;
     *) die "unknown argument: $arg" ;;
   esac
 done
@@ -72,27 +90,6 @@ done
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "warning: this installer targets macOS; running on $(uname -s) writes plists that will not be loaded." >&2
 fi
-
-# Service scope: system LaunchDaemons are the default. If sudo cannot
-# authenticate, continue with per-user LaunchAgents.
-[ -n "$SERVICE_SCOPE" ] || SERVICE_SCOPE="system"
-case "$(printf '%s' "$SERVICE_SCOPE" | tr 'A-Z' 'a-z')" in
-  system|user) SERVICE_SCOPE="$(printf '%s' "$SERVICE_SCOPE" | tr 'A-Z' 'a-z')" ;;
-  *) die "unknown service scope '$SERVICE_SCOPE' (expected system or user)" ;;
-esac
-if [ "$SERVICE_SCOPE" = "system" ] && [ "$(id -u)" -ne 0 ]; then
-  if command -v sudo >/dev/null 2>&1; then
-    if ! sudo -v; then
-      log "Could not authenticate sudo; continuing with per-user LaunchAgents."
-      log "Re-run with --system-services later to move to system LaunchDaemons."
-      SERVICE_SCOPE="user"
-    fi
-  else
-    log "warning: sudo is not installed; using per-user LaunchAgents for this install."
-    SERVICE_SCOPE="user"
-  fi
-fi
-log "Service scope: $SERVICE_SCOPE"
 
 # Locate/build atrium binary.
 if [ -n "${ATRIUM_BIN:-}" ] && [ -x "$ATRIUM_BIN" ]; then
@@ -113,13 +110,6 @@ else
 fi
 log "Using atrium binary: $BIN"
 DEV_BIN="${ATRIUM_DEV_BIN:-$BIN_DIR/atrium-dev}"
-if [ "$UPGRADE_ONLY" -eq 1 ]; then
-  if [ "$SERVICE_SCOPE" = "system" ]; then
-    as_root launchctl kickstart -k system/net.atrium.client 2>/dev/null || true
-  else
-    launchctl kickstart -k "gui/$(id -u)/net.atrium.client" 2>/dev/null || true
-  fi
-fi
 
 ask_yn() {
   prompt="$1"; default="$2"; answer=""
@@ -237,9 +227,7 @@ write_daemon() {
     echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
     echo '<plist version="1.0"><dict>'
     echo "  <key>Label</key><string>$label</string>"
-    if [ "$SERVICE_SCOPE" = "system" ]; then
-      echo "  <key>UserName</key><string>$(id -un)</string>"
-    fi
+    echo "  <key>UserName</key><string>$TARGET_USER</string>"
     echo "  <key>WorkingDirectory</key><string>$HOME</string>"
     echo "  <key>RunAtLoad</key><true/>"
     echo "  <key>KeepAlive</key><true/>"
@@ -261,39 +249,19 @@ write_daemon() {
     fi
     echo '</dict></plist>'
   } >"$tmp"
-  if [ "$SERVICE_SCOPE" = "system" ]; then
-    local target="/Library/LaunchDaemons/$label.plist"
-    # Migrate old per-user agent if present.
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$label.plist"
-    as_root install -m 0644 -o root -g wheel "$tmp" "$target"
-    rm -f "$tmp"
-    as_root launchctl bootout "system/$label" >/dev/null 2>&1 || true
-    as_root launchctl bootstrap system "$target" || die "launchctl bootstrap failed for $label"
-    as_root launchctl enable "system/$label" >/dev/null 2>&1 || true
-    log "Loaded launchd daemon $label"
-  else
-    local target="$HOME/Library/LaunchAgents/$label.plist"
-    mkdir -p "$HOME/Library/LaunchAgents"
-    install -m 0644 "$tmp" "$target"
-    rm -f "$tmp"
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "gui/$(id -u)" "$target" || die "launchctl bootstrap failed for $label"
-    launchctl enable "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    launchctl kickstart -k "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    log "Loaded launchd agent $label"
-  fi
+  local target="/Library/LaunchDaemons/$label.plist"
+  as_root install -m 0644 -o root -g wheel "$tmp" "$target"
+  rm -f "$tmp"
+  as_root launchctl bootout "system/$label" >/dev/null 2>&1 || true
+  as_root launchctl bootstrap system "$target" || die "launchctl bootstrap failed for $label"
+  as_root launchctl enable "system/$label" >/dev/null 2>&1 || true
+  log "Loaded launchd daemon $label"
 }
 
 stop_daemon() {
   local label="$1"
-  if [ "$SERVICE_SCOPE" = "system" ]; then
-    as_root launchctl bootout "system/$label" >/dev/null 2>&1 || true
-    as_root rm -f "/Library/LaunchDaemons/$label.plist"
-  else
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$label.plist"
-  fi
+  as_root launchctl bootout "system/$label" >/dev/null 2>&1 || true
+  as_root rm -f "/Library/LaunchDaemons/$label.plist"
 }
 
 # --- server / server-dev ----------------------------------------------------
@@ -377,12 +345,9 @@ elif [ -f "$CONFIG_DIR/components.json" ]; then
   "$BIN" components disable gui >/dev/null 2>&1 || true
 fi
 
+fix_ownership
 log "Atrium macOS components installed"
 "$BIN" components status || true
 echo "Client UI: http://127.0.0.1:7360 (client) / http://127.0.0.1:7460 (client-dev)"
 echo "Server UI: http://127.0.0.1:7361 (server) / http://127.0.0.1:7461 (server-dev)"
-if [ "$SERVICE_SCOPE" = "system" ]; then
-  echo "Services live in /Library/LaunchDaemons/net.atrium.*.plist; logs in $LOG_DIR"
-else
-  echo "Services live in $HOME/Library/LaunchAgents/net.atrium.*.plist; logs in $LOG_DIR"
-fi
+echo "Services live in /Library/LaunchDaemons/net.atrium.*.plist; logs in $LOG_DIR"

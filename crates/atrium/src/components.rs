@@ -380,32 +380,6 @@ fn system_unit_path(name: &str) -> PathBuf {
     PathBuf::from(format!("/etc/systemd/system/{name}.service"))
 }
 
-fn user_systemd_available() -> bool {
-    cfg!(target_os = "linux")
-        && !systemd_no_service()
-        && Command::new("systemctl")
-            .args(["--user", "show-environment"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-}
-
-fn sanitize_user_unit(content: &str) -> String {
-    let mut out = String::new();
-    for line in content.lines() {
-        if line.starts_with("User=") || line.starts_with("Group=") {
-            continue;
-        }
-        if line.trim() == "WantedBy=multi-user.target" {
-            out.push_str("WantedBy=default.target\n");
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
-}
-
 fn run_user_systemctl(args: &[&str]) -> Result<()> {
     let status = Command::new("systemctl")
         .arg("--user")
@@ -418,35 +392,10 @@ fn run_user_systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Install/update a component unit.
-///
-/// Linux defaults to system-wide units in `/etc/systemd/system` (running as
-/// the invoking user via `User=`). Set `ATRIUM_SERVICE_SCOPE=user` (installer
-/// `--user-services`) to use `~/.config/systemd/user` instead. Switching a
-/// component from user scope to system scope disables/removes the old user
-/// unit before installing the system unit.
-fn service_scope_is_user() -> bool {
-    if let Ok(scope) = std::env::var("ATRIUM_SERVICE_SCOPE") {
-        let scope = scope.trim().to_ascii_lowercase();
-        if scope == "user" {
-            return true;
-        }
-        if scope == "system" {
-            return false;
-        }
-    }
-    // Backward-compatible explicit opt-out from older installs.
-    if let Ok(value) = std::env::var("ATRIUM_SYSTEM_UNITS") {
-        if matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        ) {
-            return true;
-        }
-    }
-    false
-}
-
+/// Install/update a component as a system-wide systemd unit in
+/// `/etc/systemd/system`, running as the invoking user via `User=`/`Group=`.
+/// The installer runs as root (via sudo), and an existing legacy user unit for
+/// the same component is disabled and removed during the migration.
 fn install_system_unit(name: &str, content: &str) -> Result<bool> {
     if !cfg!(target_os = "linux") || systemd_no_service() {
         return Ok(false);
@@ -454,24 +403,6 @@ fn install_system_unit(name: &str, content: &str) -> Result<bool> {
     let unit = format!("{name}.service");
     let user_path = user_unit_path(name);
     let sys_path = system_unit_path(name);
-    if service_scope_is_user() {
-        if !user_systemd_available() {
-            if systemd_available() {
-                bail!("systemd user manager is unavailable for {}", user_path.display());
-            }
-            return Ok(false);
-        }
-        if let Some(parent) = user_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = user_path.with_extension(format!("tmp-{}", std::process::id()));
-        std::fs::write(&tmp, sanitize_user_unit(content))?;
-        std::fs::rename(&tmp, &user_path)?;
-        run_user_systemctl(&["daemon-reload"])?;
-        run_user_systemctl(&["enable", &unit])?;
-        run_user_systemctl(&["restart", &unit])?;
-        return Ok(true);
-    }
     if !systemd_available() {
         return Ok(false);
     }

@@ -1,8 +1,8 @@
 # Configuration
 
-Atrium keeps configuration in per-user files and manages services for the
-invoking user. This page explains the defaults chosen by the installer and
-where to change them later.
+Atrium keeps configuration in per-user files and installs system services
+that run as the invoking user. This page explains the defaults chosen by the
+installer and where to change them later.
 
 ## Where configuration lives
 
@@ -20,8 +20,7 @@ where to change them later.
 | `~/.local/share/atrium/rqlite-dev` | Development metadata database. |
 | `~/Atrium`, `~/Atrium-dev` | Default client sync folders (production / dev). |
 | `~/atrium-data`, `~/atrium-data-dev` | Default storage volume directories (production / dev). |
-| `/etc/systemd/system/atrium-*.service` | Linux system service units (default). |
-| `~/.config/systemd/user/atrium-*.service` | Optional per-user Linux service units (`--user-services`). |
+| `/etc/systemd/system/atrium-*.service` | Linux system service units (installed via sudo, run as the invoking user). |
 
 ### Windows
 
@@ -107,13 +106,11 @@ and usage.
 
 ## Service scope
 
-Linux, macOS and Windows default to system services at boot. The installer
-prompts for sudo/admin elevation first; if you cancel it or lack privileges it
-falls back to per-user services. Use `--system-services` / `--user-services`
-(Linux/macOS), `--service-scope=system|user`, `ATRIUM_SERVICE_SCOPE=system|user`,
-or on Windows `-UserServices` / `ATRIUM_SERVICE_SCOPE=system` to choose.
-Re-running the installer with system scope migrates existing user units/agents
-to system services.
+Linux, macOS and Windows use system services at boot. The installer requires
+root/Administrator privileges and exits with an error rather than prompting or
+falling back when run without sudo/elevated PowerShell. On Linux, run via
+`curl ... | sudo sh`; the installer uses `SUDO_USER` to keep configuration,
+binaries and data in your home directory and fixes their ownership.
 
 ## Changing settings later
 

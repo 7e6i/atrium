@@ -125,31 +125,19 @@ channel (`atrium-dev`).
 
 ## Services and login sessions
 
-**System services are the default on Linux, macOS and Windows.** They start at
-boot without requiring an active login session and are the recommended mode
-for always-on servers and storage nodes. They run as the invoking user through
-`User=` / LaunchDaemon user settings, not as root/SYSTEM for the component
-processes themselves (Windows uses the `AtriumNode` service supervisor).
+All platforms default to **system services** at boot. The installer requires
+root/Administrator privileges and exits with a clear error if not run via
+sudo/elevated PowerShell; there is no per-user service fallback.
 
-- **Linux:** systemd units in `/etc/systemd/system/atrium-*.service`. The
-  installer prompts for sudo up front (`sudo -v`). If sudo is unavailable or
-  cancelled, it falls back to `~/.config/systemd/user/atrium-*.service` and
-  enables lingering (`loginctl enable-linger <user>`) so they keep running
-  after logout. Force a scope with `--system-services` or `--user-services`
-  (or `ATRIUM_SERVICE_SCOPE=system|user`). Re-running with
-  `--system-services` disables/removes old user units and installs system
+- **Linux:** systemd units in `/etc/systemd/system/atrium-*.service`, running
+  as the invoking user through `User=`/`Group=`. Install with
+  `curl ... | sudo sh`. The installer preserves the invoking user's home/files
+  via `SUDO_USER` and removes legacy per-user units when installing system
   units.
 - **macOS:** system LaunchDaemons in
-  `/Library/LaunchDaemons/net.atrium.*.plist` by default, with a sudo prompt.
-  If sudo is cancelled/unavailable, or with `--user-services`, it uses
-  per-user LaunchAgents in `~/Library/LaunchAgents/`. Re-run with
-  `--system-services` to migrate to LaunchDaemons.
-- **Windows:** `install.ps1` installs the `AtriumNode` Windows service (starts
-  at boot as the supervisor) by default from an elevated PowerShell. If the
-  shell is not elevated or `-UserServices` /
-  `ATRIUM_SERVICE_SCOPE=user` is used, it falls back to a per-user logon
-  scheduled task running `atrium.exe service --user`. Re-run from an elevated
-  PowerShell with `ATRIUM_SERVICE_SCOPE=system` to install the Windows service.
+  `/Library/LaunchDaemons/net.atrium.*.plist`, run via `sudo`.
+- **Windows:** the `AtriumNode` Windows service (installed from an elevated
+  PowerShell) supervises enabled child components at boot.
 
 Change components later with:
 

@@ -1,7 +1,4 @@
-# Atrium Windows installer (PowerShell). Defaults to the system-wide
-# AtriumNode Windows service (run elevated). If not elevated or -UserServices /
-# ATRIUM_SERVICE_SCOPE=user is set, falls back to a per-user logon task.
-# Re-run elevated with ATRIUM_SERVICE_SCOPE=system to install the service.
+# Atrium Windows installer (PowerShell, Run as Administrator).
 #
 # Components:
 #   client  - local key/crypto/sync + local UI (http://127.0.0.1:7360), default ON
@@ -34,8 +31,6 @@ param(
   [string]$RqliteVersion = "v10.10.2",
   [string]$Components = "",
   [string]$Preset = "",
-  [string]$ServiceScope = "",
-  [switch]$UserServices,
   [switch]$ForceRegister,
   [switch]$NoTask
 )
@@ -57,32 +52,15 @@ if ($env:ATRIUM_DOWNLOAD_URL) { $BinaryUrl = $env:ATRIUM_DOWNLOAD_URL }
 if ($env:ATRIUM_RQLITE_VERSION) { $RqliteVersion = $env:ATRIUM_RQLITE_VERSION }
 if ($env:ATRIUM_COMPONENTS) { $Components = $env:ATRIUM_COMPONENTS }
 if ($env:ATRIUM_PRESET) { $Preset = $env:ATRIUM_PRESET }
-if ($env:ATRIUM_SERVICE_SCOPE) { $ServiceScope = $env:ATRIUM_SERVICE_SCOPE }
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {}
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if ($UserServices) { $ServiceScope = "user" }
-if (-not $ServiceScope -or -not $ServiceScope.Trim()) { $ServiceScope = "system" }
-$ServiceScope = $ServiceScope.Trim().ToLower()
-if ($ServiceScope -notin @("system", "user")) {
-  throw "unknown service scope '$ServiceScope' (expected system or user)"
-}
-if ($ServiceScope -eq "system" -and -not $isAdmin) {
-  Write-Warning "System services require Administrator. Continuing with per-user services; re-run from an elevated PowerShell with ATRIUM_SERVICE_SCOPE=system to install the AtriumNode Windows service."
-  $ServiceScope = "user"
-}
+if (-not $isAdmin) { throw "This installer requires Administrator privileges. Re-run from an elevated PowerShell (Run as Administrator); it installs the AtriumNode Windows service." }
 $ControlUrl = $ControlUrl.TrimEnd("/")
-if (-not $InstallDir) {
-  if ($ServiceScope -eq "user") {
-    $baseRoot = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $env:USERPROFILE }
-    $InstallDir = Join-Path $baseRoot "atrium"
-  } else {
-    $InstallDir = Join-Path $env:ProgramData "atrium"
-  }
-}
+if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramData "atrium" }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $BinDir = Join-Path $InstallDir "bin"
 $ConfigPath = Join-Path $InstallDir "node.json"
@@ -115,7 +93,7 @@ foreach ($oldTask in @($TaskName, "${TaskName}Watchdog")) {
     try { Unregister-ScheduledTask -TaskName $oldTask -Confirm:$false -ErrorAction SilentlyContinue } catch {}
   }
 }
-if ($isAdmin -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
   try { Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue } catch {}
   Start-Sleep -Milliseconds 800
   & sc.exe delete $ServiceName | Out-Null
@@ -521,16 +499,14 @@ if ($selGui) {
 # Build service.json with child specs for every component. The supervisor
 # consults components.json each loop, so enable/disable via the CLI takes
 # effect without reinstalling the service.
-if ($isAdmin) {
-  try {
-    foreach ($port in @(7360, 7361, 7362, 7363, 7460, 7461, 7462, 7463, 80, 8080, 8081, 4001, 4002, 4401, 4402)) {
-      $ruleName = "Atrium node $port"
-      if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow | Out-Null
-      }
+try {
+  foreach ($port in @(7360, 7361, 7362, 7363, 7460, 7461, 7462, 7463, 80, 8080, 8081, 4001, 4002, 4401, 4402)) {
+    $ruleName = "Atrium node $port"
+    if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
+      New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow | Out-Null
     }
-  } catch { Write-Warning "Could not create Atrium firewall rules: $($_.Exception.Message)" }
-}
+  }
+} catch { Write-Warning "Could not create Atrium firewall rules: $($_.Exception.Message)" }
 
 $children = @()
 $children += [ordered]@{
@@ -618,23 +594,12 @@ $serviceJson = $serviceConfig | ConvertTo-Json -Depth 8
 
 $serviceInstalled = $false
 if (-not $NoTask) {
-  if ($ServiceScope -eq "system") {
-    Write-Host "Installing Windows service '$ServiceName' (runs as SYSTEM at startup)..."
-    New-Service -Name $ServiceName -BinaryPathName "`"$Exe`" service" `
-      -DisplayName "Atrium Node" -StartupType Automatic | Out-Null
-    & sc.exe description $ServiceName "Atrium components: client, storage, server" | Out-Null
-    & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
-    Start-Service -Name $ServiceName
-  } else {
-    Write-Host "Installing per-user startup task '$ServiceName' (runs 'atrium service --user' at logon)..."
-    $currentUser = "$env:USERDOMAIN\$env:USERNAME"
-    $action = New-ScheduledTaskAction -Execute $Exe -Argument "service --user" -WorkingDirectory $InstallDir
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
-    $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $ServiceName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-    Start-ScheduledTask -TaskName $ServiceName
-  }
+  Write-Host "Installing Windows service '$ServiceName' (runs as SYSTEM at startup)..."
+  New-Service -Name $ServiceName -BinaryPathName "`"$Exe`" service" `
+    -DisplayName "Atrium Node" -StartupType Automatic | Out-Null
+  & sc.exe description $ServiceName "Atrium components: client, storage, server" | Out-Null
+  & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+  Start-Service -Name $ServiceName
   $serviceInstalled = $true
 }
 
@@ -671,14 +636,8 @@ Write-Host "  Binary:       $Exe"
 Write-Host "  Components:   $ComponentsPath"
 Write-Host "  Service file: $ServiceConfigPath"
 if ($serviceInstalled) {
-  if ($ServiceScope -eq "system") {
-    Write-Host "  Service:      Get-Service -Name $ServiceName"
-    Write-Host "  Restart:      Restart-Service -Name $ServiceName"
-  } else {
-    Write-Host "  User task:    Get-ScheduledTask -TaskName $ServiceName"
-    Write-Host "  Restart:      Stop-ScheduledTask -TaskName $ServiceName; Start-ScheduledTask -TaskName $ServiceName"
-    Write-Host "  System mode:  run from an elevated PowerShell with ATRIUM_SERVICE_SCOPE=system"
-  }
+  Write-Host "  Service:      Get-Service -Name $ServiceName"
+  Write-Host "  Restart:      Restart-Service -Name $ServiceName"
   Write-Host "  Logs:         Get-Content `"$LogDir\service.log`" -Tail 60"
   if ($uiPort -eq 0 -and ($selClient -or $selServer)) {
     Write-Warning "The local UI did not respond yet. Check the service logs:"

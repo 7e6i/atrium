@@ -13,7 +13,7 @@ On the always-on machine, run the installer and choose the **Server** preset
 no):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh
 ```
 
 No `--owner` is needed for a server install. When the components finish
@@ -22,7 +22,7 @@ starting, the admin UI is reachable at `http://<server-host>:7361`.
 You can also be explicit:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh -s -- \
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh -s -- \
   --preset server
 ```
 
