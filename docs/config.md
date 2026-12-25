@@ -59,9 +59,21 @@ change them.
 
 ### Interactive defaults
 
-On a fresh interactive install, the installer first asks which components to
-enable (see [components.md](components.md)), then asks for the storage defaults
-when Storage is selected:
+On a fresh interactive install, the installer first asks for a starting-point
+preset (Server, Client, or Custom) that changes the defaults of the component
+questions while still letting you override each one:
+
+| Preset | Client | Storage | Server | GUI | Dev |
+|---|---:|---:|---:|---:|---:|
+| Server | No | Yes | Yes | No | No |
+| Client | Yes | No | No | Yes | No |
+| Custom | Yes | Yes | No | follows Client | No |
+
+The same presets are available non-interactively with
+`--preset server|client|custom` / `ATRIUM_PRESET`. `--components` overrides a
+preset. See [components.md](components.md#setup-presets).
+
+When Storage is selected, the installer then asks for the storage defaults:
 
 - **Storage volume** — directory for the storage component's blobs.
 - **Storage capacity (GiB)** — hard capacity for that volume (default `100`).

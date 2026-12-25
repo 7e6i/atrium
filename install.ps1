@@ -30,6 +30,7 @@ param(
   [string]$AdvertiseUrl = "",
   [string]$RqliteVersion = "v10.10.2",
   [string]$Components = "",
+  [string]$Preset = "",
   [switch]$ForceRegister,
   [switch]$NoTask
 )
@@ -50,6 +51,7 @@ if ($env:ATRIUM_BINARY_URL) { $BinaryUrl = $env:ATRIUM_BINARY_URL }
 if ($env:ATRIUM_DOWNLOAD_URL) { $BinaryUrl = $env:ATRIUM_DOWNLOAD_URL }
 if ($env:ATRIUM_RQLITE_VERSION) { $RqliteVersion = $env:ATRIUM_RQLITE_VERSION }
 if ($env:ATRIUM_COMPONENTS) { $Components = $env:ATRIUM_COMPONENTS }
+if ($env:ATRIUM_PRESET) { $Preset = $env:ATRIUM_PRESET }
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 try {
@@ -319,8 +321,20 @@ function Apply-ComponentName([string]$name) {
     default { throw "unknown component '$name' (expected client, storage, server, client-dev, storage-dev, server-dev)" }
   }
 }
+function Apply-Preset([string]$presetName) {
+  $p = $presetName.Trim().ToLower()
+  switch ($p) {
+    "server" { $script:selClient = $false; $script:selStorage = $true; $script:selServer = $true; $script:selGui = $false }
+    "client" { $script:selClient = $true; $script:selStorage = $false; $script:selServer = $false; $script:selGui = $true }
+    "laptop" { $script:selClient = $true; $script:selStorage = $false; $script:selServer = $false; $script:selGui = $true }
+    "custom" { $script:selClient = $true; $script:selStorage = $true; $script:selServer = $false; $script:selGui = $true }
+    default { throw "unknown preset '$presetName' (expected server, client or custom)" }
+  }
+}
 if ($Components -and $Components.Trim()) {
   foreach ($c in ($Components -split ',')) { Apply-ComponentName $c }
+} elseif ($Preset -and $Preset.Trim()) {
+  Apply-Preset $Preset
 } elseif ($hasExisting) {
   $current = (& $Exe components current 2>$null)
   foreach ($c in (($current -join ",") -split ',')) { Apply-ComponentName $c }
@@ -330,10 +344,22 @@ if ($Components -and $Components.Trim()) {
   if ($interactive) {
     Write-Host ""
     Write-Host "Select Atrium components"
+    Write-Host "`tSet up this machine as:"
+    Write-Host "`t  1) Server - control plane + storage"
+    Write-Host "`t  2) Client - local file sync + GUI"
+    Write-Host "`t  3) Custom - choose components individually"
+    $choice = (Read-Host "`tChoose a starting point [1/2/3] (default 2)").Trim().ToLower()
+    switch ($choice) {
+      "1" { $dClient = $false; $dStorage = $true; $dServer = $true }
+      "server" { $dClient = $false; $dStorage = $true; $dServer = $true }
+      "3" { $dClient = $true; $dStorage = $true; $dServer = $false }
+      "custom" { $dClient = $true; $dStorage = $true; $dServer = $false }
+      default { $dClient = $true; $dStorage = $false; $dServer = $false }
+    }
     Write-Host "`tSee docs/components.md for more details."
-    $selClient = Ask-YesNo "`tInstall Client (local file sync)?" $true
-    $selStorage = Ask-YesNo "`tInstall Storage (share space with the mesh)?" $true
-    $selServer = Ask-YesNo "`tInstall Server (control plane/coordination)?" $false
+    $selClient = Ask-YesNo "`tInstall Client (local file sync)?" $dClient
+    $selStorage = Ask-YesNo "`tInstall Storage (share space with the mesh)?" $dStorage
+    $selServer = Ask-YesNo "`tInstall Server (control plane/coordination)?" $dServer
     $selGui = Ask-YesNo "`tInstall GUI (management app)?" $selClient
     if (Ask-YesNo "`tInstall dev components (client-dev, storage-dev, server-dev)?" $false) {
       $selClientDev = $true; $selStorageDev = $true; $selServerDev = $true

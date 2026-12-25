@@ -66,9 +66,10 @@ macOS install/service setup: `scripts/install-macos.sh` (launchd LaunchDaemons).
 Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
 
 
-Non-interactive installs default to `client,storage` and accept
-`ATRIUM_COMPONENTS=client,storage,server` or `--client/--no-client`,
-`--storage/--no-storage`, `--server/--no-server`.
+Non-interactive installs default to `client,storage` (plus GUI) and accept
+`--preset server|client|custom`, `ATRIUM_COMPONENTS=client,storage,server`, or
+component flags `--client/--no-client`, `--storage/--no-storage`,
+`--server/--no-server`.
 
 The installer and `atrium components` also support the zero-trust client/server
 architecture: keys/encryption stay on clients, servers route and store

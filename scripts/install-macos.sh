@@ -3,7 +3,7 @@
 # Components: client (default on), storage (default on), server (default off),
 # plus optional dev copies: client-dev, storage-dev, server-dev (ports +100).
 #
-#   scripts/install-macos.sh [--components client,storage] [--dev]
+#   scripts/install-macos.sh [--preset server|client|custom] [--components client,storage] [--dev]
 #       [--mesh-url http://host:7461] [--owner USER] [--location home]
 #       [--sync-dir ~/Atrium] [--storage-dir ~/atrium-data] [--storage-gb 100]
 #
@@ -11,6 +11,7 @@
 set -euo pipefail
 
 COMPONENTS="${ATRIUM_COMPONENTS:-}"
+PRESET="${ATRIUM_PRESET:-}"
 FLAG_CLIENT=""; FLAG_STORAGE=""; FLAG_SERVER=""; FLAG_DEV=""; FLAG_GUI=""
 MESH_URL="${ATRIUM_MESH_URL:-}"
 OWNER="${ATRIUM_OWNER:-default}"
@@ -30,6 +31,8 @@ while [ $# -gt 0 ]; do
   case "$arg" in
     --components=*) COMPONENTS="${arg#--components=}" ;;
     --components) COMPONENTS="${1:-}"; shift ;;
+    --preset=*) PRESET="${arg#--preset=}" ;;
+    --preset) PRESET="${1:-}"; shift ;;
     --client) FLAG_CLIENT=1 ;;
     --no-client) FLAG_CLIENT=0 ;;
     --storage) FLAG_STORAGE=1 ;;
@@ -97,6 +100,39 @@ ask_yn() {
   esac
 }
 
+normalize_preset() {
+  case "$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -d ' ')" in
+    client|laptop) printf 'client' ;;
+    server) printf 'server' ;;
+    custom) printf 'custom' ;;
+    "") printf '' ;;
+    *) die "unknown preset '$1' (expected server, client or custom)" ;;
+  esac
+}
+
+apply_preset_defaults() {
+  case "$1" in
+    server) client=0; storage=1; server=1; gui=0 ;;
+    client) client=1; storage=0; server=0; gui=1 ;;
+    *) client=1; storage=1; server=0; gui=1 ;;
+  esac
+}
+
+ask_starting_point() {
+  while :; do
+    printf '\n\tSet up this machine as:\n\t  1) Server - control plane + storage\n\t  2) Client - local file sync + GUI\n\t  3) Custom - choose components individually\n\tChoose a starting point [1/2/3] (default 2): '
+    IFS= read -r answer || { INTERACTIVE_PRESET="client"; return; }
+    case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z' | tr -d ' ')" in
+      ""|2|client|laptop) INTERACTIVE_PRESET="client"; return ;;
+      1|server) INTERACTIVE_PRESET="server"; return ;;
+      3|custom) INTERACTIVE_PRESET="custom"; return ;;
+      *) printf '\tEnter 1, 2, or 3.\n' ;;
+    esac
+  done
+}
+
+[ -n "$PRESET" ] && PRESET="$(normalize_preset "$PRESET")"
+
 client=0; storage=0; server=0; gui=0; client_dev=0; storage_dev=0; server_dev=0
 if [ -n "$COMPONENTS" ]; then
   IFS=',' read -ra parts <<<"$COMPONENTS"
@@ -108,16 +144,28 @@ if [ -n "$COMPONENTS" ]; then
       ""|none) ;; *) die "unknown component: $c" ;;
     esac
   done
-elif [ -n "$FLAG_CLIENT$FLAG_STORAGE$FLAG_SERVER$FLAG_DEV" ]; then
+elif [ -n "$FLAG_CLIENT$FLAG_STORAGE$FLAG_SERVER$FLAG_GUI$FLAG_CLIENT_DEV$FLAG_STORAGE_DEV$FLAG_SERVER_DEV" ] || { [ -z "$PRESET" ] && [ -n "$FLAG_DEV" ]; }; then
   client="${FLAG_CLIENT:-1}"; storage="${FLAG_STORAGE:-1}"; server="${FLAG_SERVER:-0}"
   gui="${FLAG_GUI:-$client}"
-  client_dev="${FLAG_DEV:-0}"; storage_dev="${FLAG_DEV:-0}"; server_dev="${FLAG_DEV:-0}"
+  client_dev="${FLAG_CLIENT_DEV:-${FLAG_DEV:-0}}"
+  storage_dev="${FLAG_STORAGE_DEV:-${FLAG_DEV:-0}}"
+  server_dev="${FLAG_SERVER_DEV:-${FLAG_DEV:-0}}"
+elif [ -n "$PRESET" ]; then
+  log "Using preset: $PRESET"
+  apply_preset_defaults "$PRESET"
+  if [ "${FLAG_DEV:-0}" = 1 ]; then client_dev=1; storage_dev=1; server_dev=1; fi
 elif [ -t 0 ]; then
   log "Select Atrium components"
+  ask_starting_point
+  case "$INTERACTIVE_PRESET" in
+    server) client_default=0; storage_default=1; server_default=1 ;;
+    client) client_default=1; storage_default=0; server_default=0 ;;
+    *) client_default=1; storage_default=1; server_default=0 ;;
+  esac
   printf '\tSee docs/components.md for more details.\n'
-  ask_yn "\tInstall Client (local file sync)?" 1; client="$ANSWER"
-  ask_yn "\tInstall Storage (share space with the mesh)?" 1; storage="$ANSWER"
-  ask_yn "\tInstall Server (control plane/coordination)?" 0; server="$ANSWER"
+  ask_yn "\tInstall Client (local file sync)?" "$client_default"; client="$ANSWER"
+  ask_yn "\tInstall Storage (share space with the mesh)?" "$storage_default"; storage="$ANSWER"
+  ask_yn "\tInstall Server (control plane/coordination)?" "$server_default"; server="$ANSWER"
   ask_yn "\tInstall GUI (management app)?" "$client"; gui="$ANSWER"
   ask_yn "\tInstall dev components (client-dev, storage-dev, server-dev)?" 0
   if [ "$ANSWER" = 1 ]; then client_dev=1; storage_dev=1; server_dev=1; fi

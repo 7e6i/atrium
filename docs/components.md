@@ -10,6 +10,32 @@ pass an explicit list with `--components client,storage,...` (or
 `ATRIUM_COMPONENTS=...`), and change components later with
 `atrium components enable|disable`.
 
+## Setup presets
+
+Interactive installs begin with a starting-point question that sets the
+defaults for the component questions; every component can still be overridden:
+
+```text
+Set up this machine as:
+  1) Server - control plane + storage
+  2) Client - local file sync + GUI
+  3) Custom - choose components individually
+Choose a starting point [1/2/3] (default 2):
+```
+
+| Prompt default | Server preset | Client preset | Custom |
+|---|---:|---:|---:|
+| Client | No | Yes | Yes |
+| Storage | Yes | No | Yes |
+| Server | Yes | No | No |
+| GUI | No | Yes | follows Client |
+| Dev components | No | No | No |
+
+Non-interactive installs can use `--preset server|client|custom` (or
+`ATRIUM_PRESET=...`). An explicit `--components` list takes precedence over the
+preset. The dev-components question stays separate and defaults to No in every
+preset.
+
 ## Components
 
 ### Client (`client`)

@@ -10,6 +10,7 @@
 # default to client,storage; override with ATRIUM_COMPONENTS=client,storage or
 # flags --client/--no-client, --storage/--no-storage, --server/--no-server.
 # Components can be added/removed later with `atrium components enable|disable`.
+# Non-interactive preset: `--preset server|client|custom`.
 #
 #   First server (bootstrap mesh admin):
 #     curl -fsSL .../install.sh | sh -s -- --server --no-client --owner <account>
@@ -32,6 +33,7 @@ TOKEN="${ATRIUM_TOKEN:-}"
 LOCATION="${ATRIUM_LOCATION:-}"
 EDGE_BIND="${ATRIUM_EDGE_BIND:-}"
 COMPONENTS="${ATRIUM_COMPONENTS:-}"
+PRESET="${ATRIUM_PRESET:-}"
 FLAG_CLIENT=""
 FLAG_STORAGE=""
 FLAG_SERVER=""
@@ -52,6 +54,10 @@ while [ $# -gt 0 ]; do
     --components)
       [ $# -gt 0 ] || { printf 'error: --components needs a value\n' >&2; exit 1; }
       COMPONENTS="$1"; shift ;;
+    --preset=*) PRESET="${arg#--preset=}" ;;
+    --preset)
+      [ $# -gt 0 ] || { printf 'error: --preset needs a value\n' >&2; exit 1; }
+      PRESET="$1"; shift ;;
     --client) FLAG_CLIENT=1 ;;
     --no-client) FLAG_CLIENT=0 ;;
     --storage) FLAG_STORAGE=1 ;;
@@ -306,7 +312,7 @@ if [ "$UPGRADE_ONLY" -eq 1 ]; then
 fi
 
 if [ -z "${ATRIUM_SKIP_SETUP:-}" ] && [ "$IN_REPO" -eq 1 ] && [ -z "$MESH_URL" ] && [ -z "${ATRIUM_FORCE_SETUP:-}" ] \
-   && [ -z "$COMPONENTS" ] && [ -z "$FLAG_CLIENT" ] && [ -z "$FLAG_STORAGE" ] && [ -z "$FLAG_SERVER" ]; then
+   && [ -z "$COMPONENTS" ] && [ -z "$PRESET" ] && [ -z "$FLAG_CLIENT" ] && [ -z "$FLAG_STORAGE" ] && [ -z "$FLAG_SERVER" ]; then
   # Local checkout without explicit mode: just install the binary.
   log "Installed $BIN_DIR/atrium from the checkout (set ATRIUM_FORCE_SETUP=1 to configure this machine)"
   exit 0
@@ -340,6 +346,42 @@ ask_component() {
   esac
 }
 
+normalize_preset() {
+  case "$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -d ' ')" in
+    client|laptop) printf 'client' ;;
+    server) printf 'server' ;;
+    custom) printf 'custom' ;;
+    "") printf '' ;;
+    *) die "unknown preset '$1' (expected server, client or custom)" ;;
+  esac
+}
+
+apply_preset_defaults() {
+  case "$1" in
+    server) client=0; storage=1; server=1; gui=0 ;;
+    client) client=1; storage=0; server=0; gui=1 ;;
+    *) client=1; storage=1; server=0; gui=1 ;;
+  esac
+}
+
+ask_starting_point() {
+  while :; do
+    printf '\n\tSet up this machine as:\n\t  1) Server - control plane + storage\n\t  2) Client - local file sync + GUI\n\t  3) Custom - choose components individually\n\tChoose a starting point [1/2/3] (default 2): ' >/dev/tty
+    if ! IFS= read -r answer </dev/tty; then
+      INTERACTIVE_PRESET="client"
+      return
+    fi
+    case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z' | tr -d ' ')" in
+      ""|2|client|laptop) INTERACTIVE_PRESET="client"; return ;;
+      1|server) INTERACTIVE_PRESET="server"; return ;;
+      3|custom) INTERACTIVE_PRESET="custom"; return ;;
+      *) printf '\tEnter 1, 2, or 3.\n' >/dev/tty ;;
+    esac
+  done
+}
+
+[ -n "$PRESET" ] && PRESET="$(normalize_preset "$PRESET")"
+
 client=0; storage=0; server=0; gui=0
 client_dev=0; storage_dev=0; server_dev=0
 if [ -n "$COMPONENTS" ]; then
@@ -359,7 +401,7 @@ if [ -n "$COMPONENTS" ]; then
     esac
   done
   IFS="$old_ifs"
-elif [ -n "$FLAG_CLIENT" ] || [ -n "$FLAG_STORAGE" ] || [ -n "$FLAG_SERVER" ] || [ -n "$FLAG_GUI" ] || [ -n "$FLAG_DEV" ] || [ -n "$FLAG_CLIENT_DEV" ] || [ -n "$FLAG_STORAGE_DEV" ] || [ -n "$FLAG_SERVER_DEV" ]; then
+elif [ -n "$FLAG_CLIENT" ] || [ -n "$FLAG_STORAGE" ] || [ -n "$FLAG_SERVER" ] || [ -n "$FLAG_GUI" ] || [ -n "$FLAG_CLIENT_DEV" ] || [ -n "$FLAG_STORAGE_DEV" ] || [ -n "$FLAG_SERVER_DEV" ] || { [ -z "$PRESET" ] && [ -n "$FLAG_DEV" ]; }; then
   client="${FLAG_CLIENT:-1}"
   storage="${FLAG_STORAGE:-1}"
   server="${FLAG_SERVER:-0}"
@@ -367,8 +409,14 @@ elif [ -n "$FLAG_CLIENT" ] || [ -n "$FLAG_STORAGE" ] || [ -n "$FLAG_SERVER" ] ||
   client_dev="${FLAG_CLIENT_DEV:-${FLAG_DEV:-0}}"
   storage_dev="${FLAG_STORAGE_DEV:-${FLAG_DEV:-0}}"
   server_dev="${FLAG_SERVER_DEV:-${FLAG_DEV:-0}}"
+elif [ -n "$PRESET" ]; then
+  log "Using preset: $PRESET"
+  apply_preset_defaults "$PRESET"
+  if [ "${FLAG_DEV:-0}" = 1 ] || [ -n "${ATRIUM_DEV_COMPONENTS:-}" ]; then
+    client_dev=1; storage_dev=1; server_dev=1
+  fi
 elif [ "$HAS_EXISTING" -eq 1 ]; then
-  log "Found existing component selection in $COMPONENTS_REGISTRY; preserving it (pass --components=... to change it, or move the file to re-run the prompts)"
+  log "Found existing component selection in $COMPONENTS_REGISTRY; preserving it (pass --components=... or --preset=... to change it, or move the file to re-run the prompts)"
   current="$("$BIN_DIR/atrium" components current 2>/dev/null || true)"
   old_ifs="$IFS"; IFS=,
   for c in $current; do
@@ -385,12 +433,18 @@ elif [ "$HAS_EXISTING" -eq 1 ]; then
   IFS="$old_ifs"
 elif [ "$HAVE_TTY" -eq 1 ]; then
   log "Select Atrium components to install"
+  ask_starting_point
+  case "$INTERACTIVE_PRESET" in
+    server) client_default=0; storage_default=1; server_default=1 ;;
+    client) client_default=1; storage_default=0; server_default=0 ;;
+    *) client_default=1; storage_default=1; server_default=0 ;;
+  esac
   printf '\tSee docs/components.md for more details.\n' >/dev/tty
-  ask_component "Install Client (local file sync)?" 1
+  ask_component "Install Client (local file sync)?" "$client_default"
   client="$COMPONENT_ANSWER"
-  ask_component "Install Storage (share space with the mesh)?" 1
+  ask_component "Install Storage (share space with the mesh)?" "$storage_default"
   storage="$COMPONENT_ANSWER"
-  ask_component "Install Server (control plane/coordination)?" 0
+  ask_component "Install Server (control plane/coordination)?" "$server_default"
   server="$COMPONENT_ANSWER"
   ask_component "Install GUI (management app)?" "$client"
   gui="$COMPONENT_ANSWER"
