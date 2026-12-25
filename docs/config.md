@@ -106,9 +106,8 @@ and usage.
 
 ## Service scope
 
-Linux, macOS and Windows use system services at boot. Install scripts only
-stage the binary without privileges; the explicit setup command configures
-components and installs services:
+Linux, macOS and Windows use system services at boot. Install scripts stage the
+binary without privileges and then prompt for sudo/UAC to run the setup command:
 
 - Linux: `sudo ~/.local/bin/atrium setup` -> systemd units in
   `/etc/systemd/system`.

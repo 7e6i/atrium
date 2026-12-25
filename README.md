@@ -14,30 +14,28 @@ Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
 **Linux / macOS**
 
 ```bash
-# 1) Install the binary (no sudo)
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
-
-# 2) Configure components and install system services (sudo required)
-sudo ~/.local/bin/atrium setup
 ```
 
-**macOS**
+The script installs the binary into `~/.local/bin` and then prompts for sudo to
+run `atrium setup` (components + system services). If sudo is cancelled, finish
+later with:
 
 ```bash
-# 1) Install the binary (no sudo)
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/scripts/install-macos.sh | bash
-
-# 2) Configure components and install system LaunchDaemons (sudo required)
 sudo ~/.local/bin/atrium setup
 ```
 
-**Windows** (PowerShell; no Administrator required for the binary install)
+**Windows** (PowerShell; no Administrator required for the binary stage)
 
 ```powershell
-# 1) Install the binary
 irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
+```
 
-# 2) From an elevated PowerShell, configure components and install the service
+The script stages `atrium.exe` under `%LOCALAPPDATA%\atrium\bin` and requests
+UAC elevation to run `atrium.exe setup`. If elevation is cancelled, finish
+later from an elevated PowerShell:
+
+```powershell
 & "$env:LOCALAPPDATA\atrium\bin\atrium.exe" setup
 ```
 
@@ -56,14 +54,14 @@ On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
   additional servers require an admin-issued join token.
 
 The install scripts only stage the binary without privileges: `install.sh`
-(Linux), `scripts/install-macos.sh` (macOS), `install.ps1` (Windows). The
-explicit `sudo /path/to/atrium setup` step (or elevated `atrium.exe setup` on
-Windows) writes component configs as you via `SUDO_USER` and installs system
-services: systemd units on Linux, LaunchDaemons on macOS, and the
-`AtriumNode` Windows service. Component commands that manage services
-(`sudo atrium components enable|disable|restart ...`, or elevated on Windows)
-also require elevation and fail cleanly without changing files when run
-without it. The selection is persisted in
+(Linux and macOS) and `install.ps1` (Windows), then prompt for sudo/UAC to run
+setup. The explicit `sudo /path/to/atrium setup` step (or elevated
+`atrium.exe setup` on Windows) writes component configs as you via
+`SUDO_USER` and installs system services: systemd units on Linux, LaunchDaemons
+on macOS, and the `AtriumNode` Windows service. Component commands that manage
+services (`sudo atrium components enable|disable|restart ...`, or elevated on
+Windows) also require elevation and fail cleanly without changing files when
+run without it. The selection is persisted in
 `~/.config/atrium/components.json` (`%ProgramData%\atrium\components.json` on
 Windows). Add or remove components later:
 
@@ -81,9 +79,9 @@ See [`docs/components.md`](docs/components.md) for what each component does and 
 
 Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
 
-macOS uses `scripts/install-macos.sh` for the binary and
-`sudo ~/.local/bin/atrium setup` for LaunchDaemons. Windows uses `install.ps1`
-for the binary and an elevated `atrium.exe setup` for the Windows service.
+macOS uses the same `install.sh` as Linux; it downloads the macOS universal
+binary and runs `sudo ~/.local/bin/atrium setup` for LaunchDaemons. Windows
+uses `install.ps1` for the binary and prompts UAC for `atrium.exe setup`.
 
 Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
 

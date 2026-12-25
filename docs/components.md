@@ -137,13 +137,14 @@ partial configuration.
   CLI service commands (`atrium components enable|disable|restart` for
   service components) require sudo and otherwise fail with a clear “run with
   sudo” message before changing any files.
-- **macOS:** `scripts/install-macos.sh` without sudo stages the binary only;
-  `sudo /path/to/atrium setup` configures components and installs system
-  LaunchDaemons in `/Library/LaunchDaemons/net.atrium.*.plist`. Component
-  service commands also require sudo and fail cleanly otherwise.
+- **macOS:** the same `install.sh` downloads the macOS universal binary into
+  `~/.local/bin` and prompts for sudo to run `atrium setup`, which configures
+  components and installs system LaunchDaemons in
+  `/Library/LaunchDaemons/net.atrium.*.plist`. Component service commands also
+  require sudo and fail cleanly otherwise.
 - **Windows:** `install.ps1` stages the binary under
-  `%LOCALAPPDATA%\atrium\bin` without admin rights. Running `atrium.exe setup`
-  from an elevated PowerShell writes configs/service metadata under
+  `%LOCALAPPDATA%\atrium\bin` without admin rights and prompts UAC to run
+  `atrium.exe setup`, which writes configs/service metadata under
   `%ProgramData%\atrium` and installs/starts the `AtriumNode` Windows service.
   Component service commands also require an elevated PowerShell.
 

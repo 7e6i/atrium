@@ -631,6 +631,9 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     }
     if sel.server || sel.dev {
         ensure_rqlited()?;
+        if let Some(path) = rqlited_path() {
+            std::env::set_var("ATRIUM_RQLITED_BIN", path);
+        }
     }
 
     if sel.server {

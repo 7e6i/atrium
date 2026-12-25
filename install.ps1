@@ -1,7 +1,9 @@
-# Atrium Windows binary installer (no Administrator required).
+# Atrium Windows binary installer (no Administrator required to stage).
 #
-# Stages atrium.exe into %LOCALAPPDATA%\atrium\bin. It does NOT configure
-# components or install services. Then run the explicit elevated setup step:
+# Stages atrium.exe into %LOCALAPPDATA%\atrium\bin, then asks for UAC
+# elevation to run `atrium.exe setup` (components + AtriumNode Windows service).
+# If elevation is cancelled or ATRIUM_SKIP_SETUP=1, run setup later from an
+# elevated PowerShell:
 #
 #   & "$env:LOCALAPPDATA\atrium\bin\atrium.exe" setup
 #
@@ -64,12 +66,34 @@ $isElevated = $false
 try {
   $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 } catch {}
+if ($env:ATRIUM_SKIP_SETUP -eq "1") {
+  Write-Host ""
+  Write-Host "Configure components and install the AtriumNode service from an elevated PowerShell:"
+  Write-Host "  & `"$Exe`" setup"
+  return
+}
 if ($isElevated) {
   Write-Host ""
-  Write-Host "Now configure components and install the AtriumNode service:"
-  Write-Host "  & `"$Exe`" setup"
-} else {
-  Write-Host ""
-  Write-Host "Configure components and install system services from an elevated PowerShell:"
+  Write-Host "Running setup..."
+  & $Exe setup
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Setup exited with code $LASTEXITCODE."
+    Write-Host "Run setup again from an elevated PowerShell:"
+    Write-Host "  & `"$Exe`" setup"
+  }
+  return
+}
+Write-Host ""
+Write-Host "Requesting Administrator elevation for setup..."
+try {
+  $proc = Start-Process -FilePath $Exe -ArgumentList @("setup") -Verb RunAs -PassThru -Wait
+  if ($proc.ExitCode -ne 0) {
+    Write-Warning "Setup exited with code $($proc.ExitCode)."
+    Write-Host "Run setup again from an elevated PowerShell:"
+    Write-Host "  & `"$Exe`" setup"
+  }
+} catch {
+  Write-Warning "Setup was cancelled or could not be elevated: $($_.Exception.Message)"
+  Write-Host "Run setup from an elevated PowerShell:"
   Write-Host "  & `"$Exe`" setup"
 }

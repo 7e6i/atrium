@@ -155,7 +155,8 @@ They can run alongside the production components on the same machine.
 - Client default local UI port is `127.0.0.1:7360` so server+client can share
   a machine without colliding with control (7361), coordinator (7362) or
   storage (7363).
-- macOS (`scripts/install-macos.sh`): component flags/selection and launchd
+- macOS: the same `install.sh` installs the universal binary, then
+  `sudo ~/.local/bin/atrium setup` configures components and launchd
   LaunchDaemons in `/Library/LaunchDaemons/net.atrium.*.plist` running as the
   invoking user at boot (server needs `rqlited` on PATH). Tauri macOS app build
   via `scripts/build-macos.sh`.

@@ -1,17 +1,17 @@
 #!/bin/sh
-# Atrium Linux binary installer.
+# Atrium binary installer for Linux and macOS.
 #
-# Downloads/stages the user-local `atrium` binary into ~/.local/bin.
-# It does NOT require sudo and does NOT configure components or services.
-# After this, run the explicit setup step with sudo:
-#
-#   sudo ~/.local/bin/atrium setup
+# Downloads/stages the user-local `atrium` binary into ~/.local/bin, then
+# runs `sudo ~/.local/bin/atrium setup` (prompting for sudo) to configure
+# components and install system services. If sudo is cancelled/unavailable,
+# setup can be run later with: sudo ~/.local/bin/atrium setup
 #
 # Optional environment overrides:
 #   ATRIUM_BIN_DIR       install directory (default ~/.local/bin)
 #   ATRIUM_BINARY        local binary path to install instead of downloading
 #   ATRIUM_DOWNLOAD_URL  override binary download URL
 #   ATRIUM_BUILD_FROM_SOURCE=1  build from source instead of downloading
+#   ATRIUM_SKIP_SETUP=1  only install the binary; do not run sudo setup
 set -eu
 
 GITHUB_REPO="${ATRIUM_GITHUB_REPO:-7e6i/atrium}"
@@ -20,14 +20,14 @@ SRC_DIR="${ATRIUM_SRC_DIR:-$HOME/.local/share/atrium}"
 BIN_DIR="${ATRIUM_BIN_DIR:-$HOME/.local/bin}"
 UPGRADE_ONLY=0
 
-for arg in "$@"; do
-  case "$arg" in
-    --upgrade) UPGRADE_ONLY=1 ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --upgrade) UPGRADE_ONLY=1; shift ;;
     --help|-h)
-      sed -n '2,18p' "$0" 2>/dev/null || true
+      sed -n '2,20p' "$0" 2>/dev/null || true
       exit 0
       ;;
-    *) ;;
+    *) break ;;
   esac
 done
 if [ "${ATRIUM_UPGRADE:-0}" = "1" ]; then UPGRADE_ONLY=1; fi
@@ -49,12 +49,21 @@ if [ -n "${ATRIUM_BINARY:-}" ] && [ -f "${ATRIUM_BINARY}" ]; then
   log "Installed $BIN_DIR/atrium (from ${ATRIUM_BINARY})"
 fi
 
+OS_NAME="$(uname -s)"
+ARCH_NAME="$(uname -m)"
+ASSET=""
+if [ "$OS_NAME" = "Linux" ] && [ "$ARCH_NAME" = "x86_64" ]; then
+  ASSET="atrium-linux-x86_64"
+elif [ "$OS_NAME" = "Darwin" ]; then
+  ASSET="atrium-macos-universal"
+fi
+
 if [ "$downloaded" -eq 0 ] \
    && [ "${ATRIUM_BUILD_FROM_SOURCE:-0}" != "1" ] \
-   && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+   && [ -n "$ASSET" ]; then
   tmpdir="$(mktemp -d)"
-  github_bin="${ATRIUM_DOWNLOAD_URL:-https://github.com/${GITHUB_REPO}/releases/latest/download/atrium-linux-x86_64}"
-  log "Downloading Linux atrium build from $github_bin"
+  github_bin="${ATRIUM_DOWNLOAD_URL:-https://github.com/${GITHUB_REPO}/releases/latest/download/${ASSET}}"
+  log "Downloading $OS_NAME atrium build from $github_bin"
   if curl -fsSL --retry 3 --connect-timeout 20 "$github_bin" -o "$tmpdir/atrium" && [ -s "$tmpdir/atrium" ]; then
     chmod +x "$tmpdir/atrium"
     install -m 0755 "$tmpdir/atrium" "$BIN_DIR/atrium"
@@ -109,5 +118,33 @@ if [ "$UPGRADE_ONLY" -eq 1 ]; then
 fi
 
 log "Installed $BIN_DIR/atrium ${version:+($version)}"
-printf '\nConfigure components and install system services with:\n'
+
+if [ "${ATRIUM_SKIP_SETUP:-0}" = "1" ]; then
+  printf '\nConfigure components and install system services with:\n'
+  printf '  sudo %s/atrium setup\n' "$BIN_DIR"
+  exit 0
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  "$BIN_DIR/atrium" setup "$@"
+  exit $?
+fi
+
+if ! command -v sudo >/dev/null 2>&1; then
+  printf '\nerror: sudo is required to run `atrium setup`. Install sudo, then run:\n' >&2
+  printf '  sudo %s/atrium setup\n' "$BIN_DIR" >&2
+  exit 1
+fi
+
+if [ -t 0 ] || { ( : </dev/tty ) 2>/dev/null && ( : >/dev/tty ) 2>/dev/null; }; then
+  log "Running setup with sudo (you may be prompted for your password)"
+  if sudo "$BIN_DIR/atrium" setup "$@" </dev/tty; then
+    exit 0
+  fi
+  printf '\nerror: setup was cancelled or failed.\n' >&2
+  printf 'Run it again with: sudo %s/atrium setup\n' "$BIN_DIR" >&2
+  exit 1
+fi
+
+printf '\nNo interactive terminal available for sudo. Run setup manually:\n'
 printf '  sudo %s/atrium setup\n' "$BIN_DIR"
