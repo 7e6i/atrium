@@ -330,7 +330,7 @@ if ($Components -and $Components.Trim()) {
   if ($interactive) {
     Write-Host ""
     Write-Host "Select Atrium components"
-    Write-Host "`tSee docs/components.md (https://github.com/7e6i/atrium/blob/main/docs/components.md) for more details."
+    Write-Host "`tSee docs/components.md for more details."
     $selClient = Ask-YesNo "`tInstall Client (local file sync)?" $true
     $selStorage = Ask-YesNo "`tInstall Storage (share space with the mesh)?" $true
     $selServer = Ask-YesNo "`tInstall Server (control plane/coordination)?" $false
@@ -425,7 +425,7 @@ if ($selStorage) {
   $interactiveStorage = $false
   try { $interactiveStorage = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch {}
   if (-not (Test-Path $StorageConfigPath) -and $interactiveStorage) {
-    Write-Host "`tConfigure defaults (can change later). See docs/config.md (https://github.com/7e6i/atrium/blob/main/docs/config.md) for more details."
+    Write-Host "`tConfigure defaults (can change later). See docs/config.md for more details."
     $answer = Read-Host "`tStorage volume [$StorageDir]"
     if ($answer -and $answer.Trim()) { $StorageDir = $answer.Trim() }
     $answer = Read-Host "`tStorage capacity (GiB) [$storageGb]"

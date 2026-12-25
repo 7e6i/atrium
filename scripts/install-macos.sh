@@ -114,7 +114,7 @@ elif [ -n "$FLAG_CLIENT$FLAG_STORAGE$FLAG_SERVER$FLAG_DEV" ]; then
   client_dev="${FLAG_DEV:-0}"; storage_dev="${FLAG_DEV:-0}"; server_dev="${FLAG_DEV:-0}"
 elif [ -t 0 ]; then
   log "Select Atrium components"
-  printf '\tSee docs/components.md (https://github.com/7e6i/atrium/blob/main/docs/components.md) for more details.\n'
+  printf '\tSee docs/components.md for more details.\n'
   ask_yn "\tInstall Client (local file sync)?" 1; client="$ANSWER"
   ask_yn "\tInstall Storage (share space with the mesh)?" 1; storage="$ANSWER"
   ask_yn "\tInstall Server (control plane/coordination)?" 0; server="$ANSWER"

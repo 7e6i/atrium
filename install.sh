@@ -385,7 +385,7 @@ elif [ "$HAS_EXISTING" -eq 1 ]; then
   IFS="$old_ifs"
 elif [ "$HAVE_TTY" -eq 1 ]; then
   log "Select Atrium components to install"
-  printf '\tSee docs/components.md (https://github.com/%s/blob/main/docs/components.md) for more details.\n' "$GITHUB_REPO" >/dev/tty
+  printf '\tSee docs/components.md for more details.\n' >/dev/tty
   ask_component "Install Client (local file sync)?" 1
   client="$COMPONENT_ANSWER"
   ask_component "Install Storage (share space with the mesh)?" 1
@@ -494,7 +494,7 @@ if [ "$storage" -eq 1 ]; then
       STORAGE_GB=100
     fi
     if [ "$HAVE_TTY" -eq 1 ] && [ -z "${ATRIUM_STORAGE_DIR:-}" ] && [ -z "${ATRIUM_STORAGE_GB:-}" ]; then
-      printf '\n\tConfigure defaults (can change later). See docs/config.md (https://github.com/%s/blob/main/docs/config.md) for more details.\n' "$GITHUB_REPO" >/dev/tty
+      printf '\n\tConfigure defaults (can change later). See docs/config.md for more details.\n' >/dev/tty
       printf '\n\tStorage volume [%s]: ' "$STORAGE_DIR" >/dev/tty
       read -r answer </dev/tty || answer=""
       [ -n "$answer" ] && STORAGE_DIR="$answer"
