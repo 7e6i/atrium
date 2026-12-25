@@ -96,10 +96,13 @@ key. There is no local UI for this on the node itself.
 
   Setup validates the mesh join token via `/api/mesh/join`, discovers a voting
   rqlite member, and starts the local rqlited with `-join <raft-addr>
-  -raft-non-voter`. The new server replicates the existing mesh metadata
-  (users, sessions, nodes, mesh config) and serves the control plane and
-  coordinator against its local rqlite replica. Replicas can be promoted to
-  voting members later from **Server → RQLite metadata**.
+  -raft-non-voter`. The join token is associated with the administrator account
+  that created/rotated it, and setup automatically assigns the new server and
+  storage components to that owner — no owner flag is needed. The new server
+  replicates the existing mesh metadata (users, sessions, nodes, mesh config)
+  and serves the control plane and coordinator against its local rqlite
+  replica. Replicas can be promoted to voting members later from
+  **Server → RQLite metadata**.
 
 ## Deployment scope
 

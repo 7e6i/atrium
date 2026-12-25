@@ -1038,7 +1038,7 @@ pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     Ok(())
 }
 
-fn fetch_server_join(server: &str, token: &str) -> Result<Value> {
+pub(crate) fn fetch_server_join(server: &str, token: &str) -> Result<Value> {
     let base = server.trim().trim_end_matches('/');
     if base.is_empty() {
         bail!("--server URL is empty");

@@ -89,6 +89,7 @@ pub fn mesh_config_defaults(state: &AppState, headers: &HeaderMap) -> Value {
         },
         "peers": {},
         "join_token": join_token,
+        "join_token_owner": "",
         "created_at": now_ms(),
         "auth_provider": auth_provider,
         "public_url": crate::state::trim_slash(&crate::state::env_trim("PUBLIC_URL", "")),
@@ -151,6 +152,7 @@ pub fn public_mesh_config(config: &Value) -> Value {
     let mut out = config.clone();
     if let Some(obj) = out.as_object_mut() {
         obj.remove("join_token");
+        obj.remove("join_token_owner");
     }
     out
 }
@@ -430,6 +432,7 @@ pub async fn mesh_bootstrap_handler(
     );
     obj.insert("peers".into(), json!({}));
     obj.insert("join_token".into(), json!(join_token));
+    obj.insert("join_token_owner".into(), json!(username));
     obj.insert("created_at".into(), json!(now_ms()));
     let ingress_raw = body
         .get("ingress")
@@ -547,6 +550,26 @@ fn server_join_info(state: &AppState) -> Value {
     }
 }
 
+fn join_token_owner(state: &AppState, config: &Value) -> String {
+    let configured = config["join_token_owner"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !configured.is_empty() {
+        if let Some(user) = crate::auth::get_user(state, &configured) {
+            if user.role == "admin" {
+                return configured;
+            }
+        }
+    }
+    crate::auth::list_users(state)
+        .into_values()
+        .find(|u| u.role == "admin")
+        .map(|u| u.username)
+        .unwrap_or_default()
+}
+
 pub async fn mesh_join_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -559,9 +582,11 @@ pub async fn mesh_join_handler(
         return Err(ApiError::forbidden("Invalid mesh join token"));
     }
     let server_join = server_join_info(&state);
+    let owner = join_token_owner(&state, &config);
     Ok(Json(json!({
         "ok": true,
         "mesh": public_mesh_config(&config),
+        "owner": owner,
         "auth": {"mode": auth_mode(), "providers": auth_providers()},
         "server_join": server_join,
     })))
@@ -618,7 +643,7 @@ pub async fn mesh_put_handler(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&state, &headers)?;
+    let admin = require_admin(&state, &headers)?;
     let current = load_mesh_config(&state, &headers);
     let auth_provider = body["auth_provider"]
         .as_str()
@@ -709,6 +734,15 @@ pub async fn mesh_put_handler(
             "join_token".into(),
             json!(format!("amj_{}", random_token(24))),
         );
+        updated.insert("join_token_owner".into(), json!(admin.username));
+    } else if updated
+        .get("join_token_owner")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+    {
+        updated.insert("join_token_owner".into(), json!(admin.username));
     }
     let updated_value = Value::Object(updated);
     save_mesh_config(&state, &updated_value)?;

@@ -398,6 +398,7 @@ async fn mesh_bootstrap_join_and_token_rotation() {
         .await;
     assert_eq!(code, StatusCode::OK, "{joined}");
     assert_eq!(joined["mesh"]["name"], "family");
+    assert_eq!(joined["owner"], "owner");
     assert!(joined["mesh"].get("join_token").is_none());
     assert!(
         joined["server_join"]["rqlite_join"]

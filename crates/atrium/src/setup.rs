@@ -560,8 +560,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     let home = target_home();
     let host = hostname();
     let location = opts.location.trim().to_string();
-    let owner = opts.owner.trim().to_string();
-    let owner = if owner.is_empty() { "default".to_string() } else { owner };
 
     let default_sync = home.join("Atrium").to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
@@ -615,6 +613,23 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             bail!("--join-token is required when --mesh-url points at an existing mesh");
         }
     }
+    let mut join_owner = String::new();
+    if sel.server && server_join {
+        let joined = components::fetch_server_join(&mesh_url, &join_token)?;
+        join_owner = joined["owner"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+    }
+    let owner = opts.owner.trim().to_string();
+    let owner = if !join_owner.is_empty() {
+        join_owner
+    } else if owner.is_empty() {
+        "default".to_string()
+    } else {
+        owner
+    };
     if sel.client && mesh_url.is_empty() {
         if interactive {
             let ans = ask_line("\n\tConfigure client\n\tServer URL [http://127.0.0.1:7361]: ");
@@ -667,6 +682,10 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             args.push(mesh_url.clone());
             args.push("--join-token".to_string());
             args.push(join_token.clone());
+            if !owner.is_empty() {
+                args.push("--owner".to_string());
+                args.push(owner.clone());
+            }
         } else {
             args.push("--bootstrap".to_string());
         }
@@ -871,6 +890,7 @@ fn install_windows_service(host: &str) -> Result<()> {
                      "--listen", "0.0.0.0:7361", "--coord-listen", "0.0.0.0:7362",
                      "--edge-bind", "0.0.0.0:80"],
             "env": {
+                "NODE_ID": host,
                 "ATRIUM_RQLITE_URL": "http://127.0.0.1:4001",
                 "ATRIUM_MESH_INPROCESS": "1",
                 "ATRIUM_ZERO_TRUST": "1",
@@ -906,6 +926,7 @@ fn install_windows_service(host: &str) -> Result<()> {
                      "--listen", "0.0.0.0:7461", "--coord-listen", "0.0.0.0:7462",
                      "--edge-bind", "127.0.0.1:8080"],
             "env": {
+                "NODE_ID": format!("{host}-dev"),
                 "ATRIUM_RQLITE_URL": "http://127.0.0.1:4401",
                 "ATRIUM_MESH_INPROCESS": "1",
                 "ATRIUM_ZERO_TRUST": "1",
@@ -1150,6 +1171,7 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
             ];
             let _ = &mut server_args;
             let envs = vec![
+                ("NODE_ID", host.to_string()),
                 ("ATRIUM_RQLITE_URL", "http://127.0.0.1:4001".to_string()),
                 ("ATRIUM_MESH_INPROCESS", "1".to_string()),
                 ("ATRIUM_ZERO_TRUST", "1".to_string()),
@@ -1185,6 +1207,7 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
                 "--edge-bind".to_string(), "127.0.0.1:8080".to_string(),
             ];
             let envs = vec![
+                ("NODE_ID", format!("{host}-dev")),
                 ("ATRIUM_RQLITE_URL", "http://127.0.0.1:4401".to_string()),
                 ("ATRIUM_MESH_INPROCESS", "1".to_string()),
                 ("ATRIUM_ZERO_TRUST", "1".to_string()),
