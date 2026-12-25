@@ -140,7 +140,7 @@ const installScriptUrl = 'https://raw.githubusercontent.com/7e6i/atrium/main/ins
 const installScriptUrlWindows = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1'
 const localOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
 const addServerMeshUrl = computed(() => (mesh.value?.control_url || localOrigin).trim().replace(/\/+$/, ''))
-const addServerJoinToken = computed(() => serverEnrollment.value?.token || '<enrollment-token>')
+const addServerEnrollmentToken = computed(() => serverEnrollment.value?.token || '<enrollment-token>')
 const addServerOwner = computed(() => serverEnrollment.value?.owner || '')
 const addServerExpiry = computed(() =>
   serverEnrollment.value?.expires_at ? new Date(serverEnrollment.value.expires_at * 1000).toLocaleString() : '',
@@ -148,14 +148,14 @@ const addServerExpiry = computed(() =>
 const addServerInstallCommand = `curl -fsSL ${installScriptUrl} | ATRIUM_SKIP_SETUP=1 sh`
 const addServerCommand = computed(
   () =>
-    `sudo ~/.local/bin/atrium setup --preset server \\\n` +
-    `  --mesh-url ${addServerMeshUrl.value} --join-token ${addServerJoinToken.value}`,
+    `sudo ~/.local/bin/atrium setup --yes --preset server \\\n` +
+    `  --mesh-url ${addServerMeshUrl.value} --join-token ${addServerEnrollmentToken.value}`,
 )
 const addServerInstallWindows = `$env:ATRIUM_SKIP_SETUP="1"; irm ${installScriptUrlWindows} | iex`
 const addServerCommandWindows = computed(
   () =>
-    `& "$env:LOCALAPPDATA\\atrium\\bin\\atrium.exe" setup --preset server ` +
-    `--mesh-url ${addServerMeshUrl.value} --join-token ${addServerJoinToken.value}`,
+    `& "$env:LOCALAPPDATA\\atrium\\bin\\atrium.exe" setup --yes --preset server ` +
+    `--mesh-url ${addServerMeshUrl.value} --join-token ${addServerEnrollmentToken.value}`,
 )
 
 async function openAddServer() {
@@ -206,7 +206,7 @@ async function removeUser(username: string) {
   }
 }
 
-async function saveIngress(rotateToken = false) {
+async function saveIngress() {
   if (!mesh.value) return
   meshBusy.value = true
   error.value = ''
@@ -226,7 +226,6 @@ async function saveIngress(rotateToken = false) {
       auth_provider: mesh.value.auth_provider || 'local',
       public_url: mesh.value.public_url || '',
       tunnel: mesh.value.tunnel || {},
-      rotate_token: rotateToken,
       ingress: {
         mode: ingress.mode,
         hostname: ingress.hostname,
@@ -236,7 +235,7 @@ async function saveIngress(rotateToken = false) {
     }
     const result = await api.saveMesh(body)
     mesh.value = result.mesh || mesh.value
-    notice.value = rotateToken ? 'Mesh join token rotated.' : 'Mesh ingress saved.'
+    notice.value = 'Mesh ingress saved.'
     await refresh()
   } catch (err: any) {
     error.value = err.message
@@ -419,7 +418,7 @@ onMounted(() => {
           </p>
         </div>
       </div>
-      <form @submit.prevent="saveIngress(false)">
+      <form @submit.prevent="saveIngress">
         <div class="form-grid">
           <div class="field">
             <label for="ingress-mode">Ingress mode</label>
@@ -448,15 +447,12 @@ onMounted(() => {
           <button class="btn btn-primary" type="submit" :disabled="meshBusy || !mesh">
             {{ meshBusy ? 'Saving…' : 'Save ingress' }}
           </button>
-          <button class="btn" type="button" :disabled="meshBusy || !mesh" @click="saveIngress(true)">
-            Rotate join token
-          </button>
         </div>
       </form>
       <div v-if="mesh" class="progress-meta" style="margin-top: 12px; display: block">
         <div><strong>Network mode:</strong> {{ mesh.network_mode }} · <strong>Auth:</strong> {{ mesh.auth_provider }}</div>
-        <div style="margin-top: 4px">
-          <strong>Join token:</strong> <code>{{ mesh.join_token }}</code>
+        <div class="hint" style="margin-top: 4px">
+          Use <strong>+ Add server</strong> to mint a per-admin, single-server enrollment token.
         </div>
         <div v-if="meshStatus?.warnings?.length" class="banner warn" style="margin-top: 10px">
           <div v-for="(w, i) in meshStatus.warnings" :key="i">{{ w }}</div>

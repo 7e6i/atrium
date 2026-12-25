@@ -403,7 +403,7 @@ struct AgentFile {
     control_url: String,
     id: String,
     desired: DesiredConfig,
-    /// Mesh join token used to (re)register with the control plane.
+    /// Enrollment token used to (re)register with the control plane.
     #[serde(default)]
     join_token: Option<String>,
     /// Per-node token issued by the control plane at registration; sent as

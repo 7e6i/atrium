@@ -317,8 +317,6 @@ struct ClientOpts {
     #[arg(long)]
     server: Option<String>,
     #[arg(long)]
-    owner: Option<String>,
-    #[arg(long)]
     coordinator: Option<String>,
     #[arg(long = "volume")]
     volumes: Vec<String>,
@@ -348,8 +346,6 @@ struct StorageOpts {
     #[arg(long)]
     control: Option<String>,
     #[arg(long)]
-    owner: Option<String>,
-    #[arg(long)]
     advertise_url: Option<String>,
     #[arg(long)]
     location: Option<String>,
@@ -367,11 +363,9 @@ struct ServerOpts {
     /// mesh instead of bootstrapping a new one.
     #[arg(long = "server", alias = "mesh-url")]
     server: Option<String>,
-    /// Mesh join token used when joining an existing mesh with --server.
+    /// Per-admin enrollment token used when joining an existing mesh with --server.
     #[arg(long = "join-token", alias = "token")]
     join_token: Option<String>,
-    #[arg(long)]
-    owner: Option<String>,
     #[arg(long)]
     location: Option<String>,
     #[arg(long)]
@@ -793,7 +787,6 @@ pub(crate) fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
     let rewrite = opts.force
         || existing.is_none()
         || opts.server.is_some()
-        || opts.owner.is_some()
         || opts.coordinator.is_some()
         || !opts.volumes.is_empty();
     let config = if rewrite {
@@ -801,9 +794,9 @@ pub(crate) fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
             .server
             .or_else(|| existing.as_ref().map(|c| c.server_url.clone()))
             .context("--server URL is required to configure the client")?;
-        let owner = opts
-            .owner
-            .or_else(|| existing.as_ref().map(|c| c.owner.clone()))
+        let owner = existing
+            .as_ref()
+            .map(|c| c.owner.clone())
             .unwrap_or_default()
             .trim()
             .to_string();
@@ -930,7 +923,6 @@ pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
         || opts.id.is_some()
         || opts.coordinator.is_some()
         || opts.control.is_some()
-        || opts.owner.is_some()
         || needs_metadata;
     let config = if rewrite {
         let volumes = if opts.volumes.is_empty() {
@@ -958,9 +950,10 @@ pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
             .map(|s| s.trim().trim_end_matches('/').to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| derive_control_url(&coordinator));
-        let owner = opts
-            .owner
-            .or_else(|| existing.as_ref().map(|c| c.owner.clone()))
+        let owner = existing
+            .as_ref()
+            .map(|c| c.owner.clone())
+            .or_else(|| std::env::var("ATRIUM_COMPONENT_OWNER").ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "default".to_string());
@@ -1099,6 +1092,7 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let mut joined_new = false;
+    let mut join_owner = String::new();
     if !config_path.is_file() {
         let join_token = if let Some(server_url) = join_mesh.as_deref() {
             let token = join_token_arg.clone().ok_or_else(|| {
@@ -1107,6 +1101,11 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
                 )
             })?;
             let joined_info = fetch_server_join(server_url, &token)?;
+            join_owner = joined_info["owner"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if rqlite_join.is_none() {
                 let target = joined_info["server_join"]["rqlite_join"]
                     .as_str()
@@ -1130,13 +1129,23 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
         } else {
             if !opts.bootstrap {
                 bail!(
-                    "no server config at {} (pass --bootstrap for the first server, or --server URL --join-token TOKEN to join an existing mesh)",
+                    "no server config at {} (pass --bootstrap for the first server, or --server URL --join-token ENROLLMENT_TOKEN to join an existing mesh)",
                     config_path.display()
                 );
             }
             None
         };
-        let owner = opts.owner.clone().unwrap_or_else(|| "default".to_string());
+        let env_owner = std::env::var("ATRIUM_COMPONENT_OWNER")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let owner = if !join_owner.trim().is_empty() {
+            join_owner.trim().to_string()
+        } else if !env_owner.is_empty() {
+            env_owner
+        } else {
+            "default".to_string()
+        };
         let location = opts.location.clone().unwrap_or_else(|| "default".to_string());
         let id = opts.id.clone().unwrap_or_else(default_id);
         let data_name = if dev { "atrium-data-dev" } else { "atrium-data" };
@@ -1796,12 +1805,12 @@ mod tests {
                 "--server".into(),
                 "http://mesh:7361".into(),
                 "--join-token".into(),
-                "amj_test".into(),
+                "ame_test".into(),
             ],
         )
         .unwrap();
         assert_eq!(opts.server.as_deref(), Some("http://mesh:7361"));
-        assert_eq!(opts.join_token.as_deref(), Some("amj_test"));
+        assert_eq!(opts.join_token.as_deref(), Some("ame_test"));
         assert!(!opts.bootstrap);
     }
 }

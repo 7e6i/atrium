@@ -109,7 +109,7 @@ service would separate:
   issues short-lived capability tokens.
 
 That would require a storage-only node mode, per-node enrollment identities (no shared mesh
-join token that grants DB access), coordinator-side placement hiding, and likely a streaming
+enrollment token that grants DB access), coordinator-side placement hiding, and likely a streaming
 proxy/gateway in front of storage nodes.
 
 ### Client-side keys and true end-to-end encryption

@@ -136,7 +136,7 @@ Planned after the mesh/single-binary/rqlite prototype:
         OIDC Authorization Code + PKCE + JWKS verification for public mode;
         public modes require OIDC.
   - [x] Admin/member roles; admin-only user management, mesh updates, and
-        join-token rotation (`rotate_token`); random join tokens.
+        per-admin single-server enrollment tokens.
   - [ ] First-class `public-dns` mode with ACME/Let's Encrypt TLS and
         reverse-proxy configuration; mesh config service map
         (`domain -> endpoint/tailscale IP`) applied consistently by the control
@@ -144,12 +144,13 @@ Planned after the mesh/single-binary/rqlite prototype:
   - [ ] First-class `cloudflare-tunnel` mode for nodes behind CGNAT, with
         outbound-only connectors and per-service hostnames.
   - [ ] Application-level device auth/mTLS; do not rely solely on Tailscale
-        ACLs in public mode (join tokens + roles exist; device tokens still open).
+        ACLs in public mode (enrollment tokens + roles exist; device tokens still open).
   - [ ] Mesh DNS/service discovery helper: admin-configurable domain names and
         corresponding IP/endpoint records; validate/apply Tailscale MagicDNS
         names and static host/IP maps.
-  - [ ] UI for mesh init/join, service map editing, join-token rotation, and
-        certificate/tunnel status (first-run create/join UI exists).
+  - [ ] UI for mesh init/join, service map editing, enrollment-token
+        management, and certificate/tunnel status (first-run create/join UI
+        exists).
 
 - [ ] **5. Distributed database service as a Atrium feature**
   - [ ] Promote the rqlite/SQLite replicated metadata prototype into an

@@ -991,30 +991,6 @@ async function removeDevice(node: any) {
   }
 }
 
-const newNodeOpen = ref(false)
-const controlUrl =
-  typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
-const joinMeshUrl = computed(() => mesh.value?.control_url || controlUrl)
-const installScriptUrl = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.sh'
-const installScriptUrlWindows = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1'
-const joinToken = computed(() => mesh.value?.join_token || '<join-token>')
-const newNodeCommand = computed(
-  () =>
-    `curl -fsSL ${installScriptUrl} | sh -s -- \\\n` +
-    `  --mesh-url ${joinMeshUrl.value} --owner ${props.user} \\\n` +
-    `  --token ${joinToken.value} --location <location>`,
-)
-const newNodeCommandWindows = computed(
-  () =>
-    `# Run in PowerShell as Administrator\n` +
-    `$env:ATRIUM_CONTROL_URL = "${joinMeshUrl.value}"\n` +
-    `$env:ATRIUM_JOIN_TOKEN = "${joinToken.value}"\n` +
-    `$env:ATRIUM_OWNER = "${props.user}"\n` +
-    `$env:ATRIUM_LOCATION = "<location>"\n` +
-    `irm ${installScriptUrlWindows} | iex`,
-)
-const coordinatorCommand = `curl -fsSL ${installScriptUrl} | sh -s -- \\\n  --owner ${props.user} --location <location> --entry-port 80`
-
 let errorTimer: number | undefined
 let noticeTimer: number | undefined
 let upgradeNoticeTimer: number | undefined
@@ -1149,9 +1125,6 @@ function onModalKeydown(event: KeyboardEvent) {
   } else if (addVolumeOpen.value) {
     event.preventDefault()
     closeAddVolume()
-  } else if (newNodeOpen.value) {
-    event.preventDefault()
-    newNodeOpen.value = false
   } else if (logNodeId.value !== null) {
     event.preventDefault()
     closeNodeLog()
@@ -1237,8 +1210,8 @@ onUnmounted(() => {
     <section v-else-if="nodes.length === 0" class="card">
       <h2 class="card-title">No nodes registered yet</h2>
       <p class="card-desc">
-        Use + New node to install Atrium on a machine. The node appears here with its storage
-        volumes and joins the mesh automatically.
+        Admins can add another server from the Server tab. Clients join via the onboarding flow.
+        Registered nodes appear here with their storage volumes.
       </p>
     </section>
 
@@ -1283,15 +1256,7 @@ onUnmounted(() => {
             <span class="pill" :class="section.over ? 'bad' : 'good'">
               {{ section.over ? 'over allowance' : 'within allowance' }}
             </span>
-            <button
-              v-if="section.isSelf"
-              class="btn btn-primary btn-xs"
-              type="button"
-              title="Add a node to your account"
-              @click.stop="newNodeOpen = true"
-            >
-              + New node
-            </button>
+
           </span>
           <div class="mesh-user-meter">
             <StorageMeter label="Volume" :used="section.volumeUsed" :capacity="section.volumeCapacity" />
@@ -1301,7 +1266,7 @@ onUnmounted(() => {
         <div v-if="isUserOpen(section.owner)" class="mesh-user-body">
           <div v-if="section.nodes.length === 0" class="empty-state">
             <template v-if="section.isSelf">
-              You don't own any nodes yet. Use + New node to add one.
+              You don't own any nodes yet.
             </template>
             <template v-else>No nodes owned by this user.</template>
           </div>
@@ -1859,56 +1824,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="newNodeOpen" class="modal-backdrop">
-      <div class="modal">
-        <div class="modal-head">
-          <h2 class="card-title">New node</h2>
-        </div>
-        <div class="modal-body">
-          <p class="card-desc">
-            On the new machine (joined to your tailnet), run the installer. It writes the node config, joins the rqlite cluster and starts the full node stack.
-            It registers the machine, keeps a local storage node and backs up its Atrium root.
-          </p>
-          <h3 class="card-title" style="font-size: 13px; margin-bottom: 6px">Linux / macOS</h3>
-          <CodeBlock :code="newNodeCommand" />
-          <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Windows</h3>
-          <CodeBlock :code="newNodeCommandWindows" />
-          <p class="hint" style="margin-top: 10px">
-            Mesh: <code>{{ joinMeshUrl }}</code> · owner <code>{{ props.user }}</code>.
-            Replace <code>&lt;location&gt;</code> with that machine's location / failure
-            domain label, usually a ZIP/postal code (for example <code>10001</code>).
-            The marker location is set separately as a Map position ZIP on this page.
-          </p>
-          <p class="hint">
-            Flags: <code>--role node</code> joins this mesh and contributes storage;
-            <code>--mesh-url</code> is the mesh above; <code>--owner</code> is the account
-            that owns the machine; <code>--location</code> groups machines in the same place.
-            On Windows the same values are passed as <code>ATRIUM_CONTROL_URL</code>,
-            <code>ATRIUM_JOIN_TOKEN</code>, <code>ATRIUM_OWNER</code> and
-            <code>ATRIUM_LOCATION</code>.
-          </p>
-          <p class="hint">
-            Encryption is automatic: once the node is owned by your account, its data key
-            is delivered automatically when you are signed in. There are no key files to
-            copy.
-          </p>
-          <p class="hint" style="margin-top: 12px">
-            To host the mesh itself (rqlite + control plane + coordinator + entrypoint,
-            no storage), use the coordinator role instead:
-          </p>
-          <CodeBlock :code="coordinatorCommand" />
-        </div>
-        <div class="modal-foot">
-          <span></span>
-          <div class="modal-actions">
-            <button class="btn" type="button" @click="newNodeOpen = false">
-              Close
-              <span class="dialog-shortcut"><span class="dialog-dot">·</span> ESC</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 

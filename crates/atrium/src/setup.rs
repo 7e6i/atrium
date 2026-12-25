@@ -27,14 +27,12 @@ struct SetupArgs {
     /// the existing mesh URL when joining as an additional server.
     #[arg(long)]
     mesh_url: Option<String>,
-    /// Mesh join token used when joining an existing mesh as an additional server.
+    /// Per-admin enrollment token used when joining an existing mesh as an additional server.
     #[arg(long = "join-token", alias = "token")]
     join_token: Option<String>,
     /// Optional dev control-plane URL when it differs from `--mesh-url`.
     #[arg(long)]
     dev_mesh_url: Option<String>,
-    #[arg(long, default_value = "default")]
-    owner: String,
     #[arg(long, default_value = "default")]
     location: String,
     #[arg(long)]
@@ -606,11 +604,11 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         }
         server_join = !mesh_url.is_empty();
         if server_join && join_token.is_empty() && interactive {
-            let ans = ask_line("\tMesh join token: ");
+            let ans = ask_line("\tEnrollment token: ");
             join_token = ans.trim().to_string();
         }
         if server_join && join_token.is_empty() {
-            bail!("--join-token is required when --mesh-url points at an existing mesh");
+            bail!("--join-token (enrollment token) is required when --mesh-url points at an existing mesh");
         }
     }
     let mut join_owner = String::new();
@@ -622,14 +620,12 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             .trim()
             .to_string();
     }
-    let owner = opts.owner.trim().to_string();
     let owner = if !join_owner.is_empty() {
         join_owner
-    } else if owner.is_empty() {
-        "default".to_string()
     } else {
-        owner
+        "default".to_string()
     };
+    std::env::set_var("ATRIUM_COMPONENT_OWNER", &owner);
     if sel.client && mesh_url.is_empty() {
         if interactive {
             let ans = ask_line("\n\tConfigure client\n\tServer URL [http://127.0.0.1:7361]: ");
@@ -682,10 +678,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             args.push(mesh_url.clone());
             args.push("--join-token".to_string());
             args.push(join_token.clone());
-            if !owner.is_empty() {
-                args.push("--owner".to_string());
-                args.push(owner.clone());
-            }
         } else {
             args.push("--bootstrap".to_string());
         }
@@ -706,7 +698,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             "--id".to_string(), host.clone(),
             "--coordinator".to_string(), prod_coord.clone(),
             "--control".to_string(), prod_control.clone(),
-            "--owner".to_string(), owner.clone(),
             "--volume".to_string(), volume,
             "--location".to_string(), location.clone(),
         ];
@@ -753,7 +744,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             "--id".to_string(), format!("{host}-dev"),
             "--coordinator".to_string(), dev_coord.clone(),
             "--control".to_string(), dev_control.clone(),
-            "--owner".to_string(), owner.clone(),
             "--volume".to_string(), dev_volume,
             "--location".to_string(), location.clone(),
         ];

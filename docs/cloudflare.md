@@ -50,8 +50,8 @@ Prerequisites:
 ## 1. Before exposing anything: lock down the node protocol
 
 The public hostname must not expose the unauthenticated node/coordinator
-endpoints. Until Atrium has node enrollment tokens (join token + per-node
-token, see `docs/todo.md`), either:
+endpoints. Node registration requires a per-admin enrollment token plus a
+per-node token (see `docs/mesh.md`), so either:
 
 - expose **only** the UI/user API paths that a browser needs with a
   `cloudflared` local config file that routes `/api/nodes/*` and

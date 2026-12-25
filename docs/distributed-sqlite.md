@@ -16,7 +16,7 @@ For tighter mesh integration, the sensible options in order are:
 
 1. **Keep rqlited as a managed sidecar/child process** (one binary, units
    started by the mesh/bootstrap or container entrypoint) with Atrium owning
-   config, join tokens, backups, and the lease/client layer. This is the
+   config, enrollment tokens, backups, and the lease/client layer. This is the
    current direction and gives mesh-wide consensus without writing consensus
    code.
 2. **Only if we later need a single Rust process with no sidecar**, use a

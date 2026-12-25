@@ -79,7 +79,7 @@ Runs the control plane and coordination services for a mesh.
 - Storage coordinator on port `7362`.
 - Metadata database (rqlite) on ports `4001`/`4002`.
 - The first server bootstraps a new mesh and its first administrator account.
-  Additional servers need a mesh join token.
+  Additional servers need a per-admin enrollment token.
 - Configuration: `~/.config/atrium/node.json`.
 - Services: `atrium-rqlited.service` and `atrium-server.service` (plus
   `*-dev` variants for development meshes).

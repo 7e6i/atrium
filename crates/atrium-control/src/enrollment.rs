@@ -70,8 +70,8 @@ fn valid_admin_owner(state: &AppState, token: &Value) -> ApiResult<String> {
 /// Validate an enrollment token for `/api/mesh/join`.
 ///
 /// Returns `Ok(Some(owner))` for a valid enrollment token, `Ok(None)` when the
-/// supplied value is not an enrollment token (so legacy mesh join tokens can
-/// still be checked), and `Err` for an expired/revoked/owner-invalid token.
+/// supplied value is not an enrollment token, and `Err` for an
+/// expired/revoked/owner-invalid token.
 pub fn validate_for_join(state: &AppState, supplied: &str) -> ApiResult<Option<String>> {
     if supplied.trim().is_empty() {
         return Ok(None);

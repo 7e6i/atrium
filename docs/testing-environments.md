@@ -2,7 +2,8 @@
 
 Atrium is meant to be tested in disposable **cells** while your real mesh
 keeps running. Never point development binaries, test installers or test
-clients at the production data directories, rqlite cluster or join tokens.
+clients at the production data directories, rqlite cluster or enrollment
+tokens.
 
 ## Environment tiers
 
@@ -32,7 +33,7 @@ clients at the production data directories, rqlite cluster or join tokens.
 - Android emulators/phones use the test server URL too; each test config is
   isolated under the app's data dir.
 - Create a throwaway admin account on the dev mesh; don't reuse the live
-  account/password or live join tokens.
+  account/password or live enrollment tokens.
 
 ## Branches and releases
 

@@ -34,8 +34,8 @@ created through a client claims the mesh. To join an existing mesh as an
 additional server, use the command from the Server tab's **Add server** dialog:
 
 ```bash
-sudo ~/.local/bin/atrium setup --preset server \
-  --mesh-url http://<mesh-host>:7361 --join-token <join-token>
+sudo ~/.local/bin/atrium setup --yes --preset server \
+  --mesh-url http://<mesh-host>:7361 --join-token <enrollment-token>
 ```
 
 ## Install the latest Linux build (no repo checkout)
@@ -77,8 +77,8 @@ ATRIUM_RQLITE_URL=http://127.0.0.1:4001 atrium control --bind 127.0.0.1:7361
 ```
 
 Open <http://127.0.0.1:7361> and choose **Create a new mesh** (first-run
-setup). Use **Mesh & ingress** to manage node directory/ingress and rotate
-the join token.
+setup). Use **Mesh & ingress** to manage node directory/ingress, and **Add
+server** to mint per-admin enrollment tokens.
 
 ## Delete/reset a mesh (test onboarding again)
 

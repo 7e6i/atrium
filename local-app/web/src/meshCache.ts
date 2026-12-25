@@ -64,7 +64,7 @@ export function loadMeshCache(owner: string): MeshCacheData | null {
 
 export function saveMeshCache(owner: string, data: MeshCacheData): void {
   if (!owner) return
-  // Cache only the shape the page needs; never store join tokens or mutable
+  // Cache only the shape the page needs; never store enrollment tokens or mutable
   // view-only objects from elsewhere.
   const payload: MeshCacheData = {
     nodes: data.nodes || [],

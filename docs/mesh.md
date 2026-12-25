@@ -64,9 +64,8 @@ Tailscale. Public exposure is optional and covered by
 
 ## Enrollment and node identity
 
-Joining requires a **mesh join token** plus a **per-node token** issued at
-registration. Node/agent API calls require the node token. The old open
-register/claim flow and legacy `atrium join` CLI command are gone.
+Joining requires a **per-admin enrollment token** for setup plus a **per-node
+token** issued at registration. Node/agent API calls require the node token.
 
 ## Node management from the web
 
@@ -90,8 +89,8 @@ key. There is no local UI for this on the node itself.
   the Server tab, or with the same values on the CLI:
 
   ```bash
-  sudo ~/.local/bin/atrium setup --preset server \
-    --mesh-url http://<mesh-url>:7361 --join-token <join-token>
+  sudo ~/.local/bin/atrium setup --yes --preset server \
+    --mesh-url http://<mesh-url>:7361 --join-token <enrollment-token>
   ```
 
   The **Add server** dialog mints a short-lived, single-server enrollment token
@@ -103,8 +102,7 @@ key. There is no local UI for this on the node itself.
   new server replicates the existing mesh metadata (users, sessions, nodes,
   mesh config) and serves the control plane and coordinator against its local
   rqlite replica. Replicas can be promoted to voting members later from
-  **Server → RQLite metadata**. The legacy mesh-wide join token remains only
-  for backward compatibility with older nodes.
+  **Server → RQLite metadata**.
 
 ## Deployment scope
 

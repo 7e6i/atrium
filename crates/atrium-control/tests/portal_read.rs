@@ -367,12 +367,11 @@ async fn portal_lists_and_downloads_without_a_node() {
 
     // Live manifest: a node watches its roots and publishes an encrypted
     // path list. The tree view marks each node's copy local / synced / cloud.
-    let (code, mesh) = http.get("/api/mesh").await;
-    assert_eq!(code, 200, "{mesh}");
-    let join_token = mesh["mesh"]["join_token"]
-        .as_str()
-        .expect("mesh join token")
-        .to_string();
+    let (code, invite) = http
+        .post("/api/enrollment-tokens", json!({}))
+        .await;
+    assert_eq!(code, 200, "{invite}");
+    let join_token = invite["token"].as_str().expect("enrollment token").to_string();
     let defaults = json!({
         "node_id": "test-node",
         "owner": "alice",

@@ -720,29 +720,23 @@ fn auto_queue_owner_key(state: &AppState, owner: &str) {
 
 pub async fn node_register(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let id = body["id"].as_str().unwrap_or("").trim().to_string();
     if !valid_identifier(&id) {
         return Err(ApiError::new(422, "Invalid node id."));
     }
-    // Once the mesh has an account, joining requires either a per-admin
-    // enrollment token (preferred) or a legacy global mesh join token.
+    // Once the mesh has an account, joining requires a per-admin enrollment
+    // token. Its admin owner determines who owns the new node.
     let mut enrollment_owner: Option<String> = None;
     if crate::auth::setup_complete(&state) {
         let supplied = body["token"].as_str().unwrap_or("").trim();
         enrollment_owner = crate::enrollment::consume_for_node(&state, &id, supplied)?;
         if enrollment_owner.is_none() {
-            let mesh = crate::mesh::load_mesh_config(&state, &headers);
-            let expected = mesh["join_token"].as_str().unwrap_or("");
-            if expected.is_empty()
-                || !crate::auth::constant_time_eq(supplied.as_bytes(), expected.as_bytes())
-            {
-                return Err(ApiError::forbidden(
-                    "A valid enrollment token or mesh join token is required to register this node.",
-                ));
-            }
+            return Err(ApiError::forbidden(
+                "A valid enrollment token is required to register this node.",
+            ));
         }
     }
     let name = body["name"].as_str().unwrap_or("").trim().to_string();

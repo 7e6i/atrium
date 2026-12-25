@@ -50,8 +50,6 @@ pub struct MeshConfig {
     #[serde(default)]
     pub peers: BTreeMap<String, String>,
     #[serde(default)]
-    pub join_token: String,
-    #[serde(default)]
     pub created_at: f64,
     #[serde(default)]
     pub auth_provider: String,
@@ -113,11 +111,7 @@ pub async fn run(cmd: MeshCmd) -> Result<()> {
         MeshCmd::Status { config } => {
             let path = mesh_config_path(config);
             let cfg = load_mesh_config(&path)?;
-            let mut shown = cfg.clone();
-            if !shown.join_token.is_empty() {
-                shown.join_token = "<hidden>".into();
-            }
-            println!("{}", serde_json::to_string_pretty(&shown)?);
+            println!("{}", serde_json::to_string_pretty(&cfg)?);
             Ok(())
         }
         MeshCmd::Reset {

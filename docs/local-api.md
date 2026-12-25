@@ -22,7 +22,7 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 |---|---|---|
 | GET | `/api/setup/status` | First-run state and public mesh config |
 | POST | `/api/mesh/bootstrap` | Create a new mesh + admin account (first run only) |
-| GET/POST | `/api/mesh/join` | Validate a join token and return the public mesh config |
+| GET/POST | `/api/mesh/join` | Validate a per-admin enrollment token and return the public mesh config/owner |
 | GET/PUT | `/api/mesh`, GET `/api/mesh/status` | Mesh settings, warnings, auth, metadata status |
 | GET/POST/DELETE | `/api/mesh/nodes`, `/api/mesh/nodes/{id}` | Node directory entries |
 | GET/DELETE | `/api/users`, `/api/users/{name}` | Admin user listing/removal |
@@ -37,7 +37,7 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/nodes/register` | Register a node (mesh join token required once an account exists; returns a node token) |
+| POST | `/api/nodes/register` | Register a node (per-admin enrollment token required once an account exists; returns a node token) |
 | GET | `/api/nodes` | All nodes with owner, roots, storage volumes, status |
 | PUT/DELETE | `/api/nodes/{id}` | Update desired config / remove a node |
 | POST | `/api/nodes/{id}/status` | Node heartbeat + status (requires `x-node-token`) |

@@ -51,7 +51,7 @@ On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
 - **Server** (default off) — control plane/coordination and rqlite
   (`atrium-rqlited.service` + `atrium-server.service`). Setup presets or
   `--components server,storage` select them; first server bootstraps a mesh,
-  additional servers require an admin-issued join token.
+  additional servers require a per-admin enrollment token from the Server tab.
 
 The install scripts only stage the binary without privileges: `install.sh`
 (Linux and macOS) and `install.ps1` (Windows), then prompt for sudo/UAC to run
@@ -106,12 +106,12 @@ works later without reinstalling. Client UI: <http://localhost:7360>; server
 admin UI: <http://localhost:7361>.
 
 To add another server to an existing mesh, run the installer there and join it
-with the mesh URL and join token from the **Add server** dialog in the Server
-tab (or pass them explicitly):
+with the mesh URL and per-admin enrollment token from the **Add server** dialog
+in the Server tab (or pass them explicitly):
 
 ```bash
-sudo ~/.local/bin/atrium setup --preset server \
-  --mesh-url http://<mesh-host>:7361 --join-token <join-token>
+sudo ~/.local/bin/atrium setup --yes --preset server \
+  --mesh-url http://<mesh-host>:7361 --join-token <enrollment-token>
 ```
 
 ### Upgrade or reset a test mesh
@@ -148,15 +148,16 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
   and reports status to the mesh.
 - **`atrium setup`** — choose and configure components (client, storage,
   server, GUI) and install system services. The server preset bootstraps the
-  first server; pass `--mesh-url` and `--join-token` to join an existing mesh
-  as an additional server (non-voting rqlite replica by default).
+  first server; pass `--mesh-url` and a per-admin enrollment token via
+  `--join-token` to join an existing mesh as an additional server (non-voting
+  rqlite replica by default).
 - **`atrium node`** — storage capability. Serves restic repositories over the
   restic REST protocol, with per-volume hard capacity limits.
 - **`atrium coord`** — coordinator capability: node registry/health, repository
   catalog, object placement, repair, prune leases.
 - **`atrium control`** — control plane (web UI + management API): users,
-  sessions, nodes, desired config, mesh config/join tokens, usage/capacity,
-  installers, node directory, ingress.
+  sessions, nodes, desired config, mesh config, enrollment tokens,
+  usage/capacity, installers, node directory, ingress.
 - **`atrium mesh status|reset`** — local mesh metadata helpers.
 - **`atrium edge`** — the optional entrypoint: a routing-only load balancer in
   front of the control plane and coordinator, in-process on each node. It

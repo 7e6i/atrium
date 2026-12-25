@@ -248,6 +248,12 @@ async fn create_member(admin: &mut Http, username: &str, password: &str) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+async fn enrollment_token(admin: &mut Http) -> String {
+    let (status, body) = admin.post("/api/enrollment-tokens", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["token"].as_str().expect("enrollment token").to_string()
+}
+
 #[tokio::test]
 async fn auth_me_reports_database_unavailable_instead_of_logging_out() {
     let mut server = spawn_control("http://127.0.0.1:1").await;
@@ -319,7 +325,7 @@ async fn auth_setup_login_logout_and_roles() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = http
-        .put("/api/mesh", json!({"name": "hijack", "rotate_token": true}))
+        .put("/api/mesh", json!({"name": "hijack"}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = http
@@ -345,7 +351,7 @@ async fn auth_setup_login_logout_and_roles() {
 }
 
 #[tokio::test]
-async fn mesh_bootstrap_join_and_token_rotation() {
+async fn mesh_bootstrap_join_and_enrollment() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     let (_, status) = http.get("/api/setup/status").await;
@@ -367,8 +373,7 @@ async fn mesh_bootstrap_join_and_token_rotation() {
     assert_eq!(body["authenticated"], true);
     assert_eq!(body["role"], "admin");
     assert_eq!(body["mesh"]["name"], "family");
-    let token = body["join_token"].as_str().unwrap().to_string();
-    assert!(token.starts_with("amj_"));
+    assert!(body["mesh"].get("join_token").is_none());
 
     let (code, _) = http
         .post(
@@ -390,6 +395,7 @@ async fn mesh_bootstrap_join_and_token_rotation() {
         )
         .await;
     assert_eq!(code, StatusCode::FORBIDDEN);
+    let token = enrollment_token(&mut http).await;
     let (code, joined) = http
         .post(
             "/api/mesh/join",
@@ -421,13 +427,14 @@ async fn mesh_bootstrap_join_and_token_rotation() {
             json!({
                 "name": "family",
                 "network_mode": "tailscale",
+                "join_token": "amj_legacy",
                 "rotate_token": true,
                 "services": {"control": {"domain": "mesh.example.com", "url": "https://mesh.example.com"}},
             }),
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{updated}");
-    assert_ne!(updated["mesh"]["join_token"], token);
+    assert!(updated["mesh"].get("join_token").is_none());
     assert_eq!(
         updated["mesh"]["services"]["control"]["domain"],
         "mesh.example.com"
@@ -444,8 +451,7 @@ async fn node_volumes_validation() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let (_, mesh) = http.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
+    let join_token = enrollment_token(&mut http).await;
     let (code, _) = http
         .post(
             "/api/nodes/register",
@@ -521,8 +527,7 @@ async fn only_the_owner_can_remove_a_node() {
     let mut alice = Http::new(&server.base);
     setup_admin(&mut alice, "alice", "password123").await;
     create_member(&mut alice, "bob", "password123").await;
-    let (_, mesh) = alice.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
+    let join_token = enrollment_token(&mut alice).await;
     let defaults = json!({
         "node_id": "alice-node", "owner": "alice", "location": "loc-a",
         "storage_dir": "/tmp/alice-node", "quota_bytes": 100000,
@@ -667,10 +672,8 @@ async fn storage_summary_and_quota_with_mock_coordinator() {
     let server = spawn_control(&coord).await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let (_, mesh) = http.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
-
     for (dev_id, owner, quota) in [("dev-alice", "alice", 100u64), ("dev-bob", "bob", 100u64)] {
+        let join_token = enrollment_token(&mut http).await;
         let (code, _) = http
             .post(
                 "/api/nodes/register",
@@ -848,8 +851,7 @@ async fn password_change_rewraps_key_and_syncs_nodes() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let (_, mesh) = http.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
+    let join_token = enrollment_token(&mut http).await;
     let defaults = json!({
         "node_id": "alice-node", "owner": "alice", "location": "loc-a",
         "storage_dir": "/tmp/alice-node", "quota_bytes": 0,
@@ -1203,8 +1205,7 @@ async fn node_upgrade_request_is_owner_or_admin_and_stored() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let (_, mesh) = http.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
+    let join_token = enrollment_token(&mut http).await;
 
     let (code, body) = http
         .post(
@@ -1231,6 +1232,7 @@ async fn node_upgrade_request_is_owner_or_admin_and_stored() {
         "coordinator_url": "http://127.0.0.1:7362", "advertise_url": "",
         "enabled": true, "personal_volumes": [], "storage_volumes": [],
     });
+    let join_token = enrollment_token(&mut http).await;
     let (code, body) = http
         .post(
             "/api/nodes/register",
@@ -1307,8 +1309,6 @@ async fn edge_toggle_is_admin_only_and_admins_can_restart_any_node() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut alice = Http::new(&server.base);
     setup_admin(&mut alice, "alice", "password123").await;
-    let (_, mesh) = alice.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
     create_member(&mut alice, "bob", "password123").await;
 
     let defaults = |id: &str, owner: &str| {
@@ -1321,22 +1321,24 @@ async fn edge_toggle_is_admin_only_and_admins_can_restart_any_node() {
             "storage_volumes": [{"path": format!("/tmp/{id}-vol"), "quota_bytes": 1000}],
         })
     };
+    let alice_token = enrollment_token(&mut alice).await;
     let (code, body) = alice
         .post(
             "/api/nodes/register",
             json!({
                 "id": "alice-node", "name": "alice-node", "hostname": "alice-node",
-                "version": "test", "token": join_token, "defaults": defaults("alice-node", "alice"),
+                "version": "test", "token": alice_token, "defaults": defaults("alice-node", "alice"),
             }),
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
+    let bob_token = enrollment_token(&mut alice).await;
     let (code, body) = alice
         .post(
             "/api/nodes/register",
             json!({
                 "id": "bob-node", "name": "bob-node", "hostname": "bob-node",
-                "version": "test", "token": join_token, "defaults": defaults("bob-node", "bob"),
+                "version": "test", "token": bob_token, "defaults": defaults("bob-node", "bob"),
             }),
         )
         .await;
@@ -1413,8 +1415,6 @@ async fn map_groups_locations_redacts_others_and_reports_latency() {
     let mut admin = Http::new(&server.base);
     setup_admin(&mut admin, "alice", "password123").await;
     create_member(&mut admin, "bob", "password123").await;
-    let (_, mesh) = admin.get("/api/mesh").await;
-    let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
 
     let specs = [
         (
@@ -1465,6 +1465,7 @@ async fn map_groups_locations_redacts_others_and_reports_latency() {
     ];
     let mut node_tokens = std::collections::HashMap::new();
     for (id, owner, name, hostname, location, tailnet_ip, control_url) in specs {
+        let join_token = enrollment_token(&mut admin).await;
         let (code, body) = admin
             .post(
                 "/api/nodes/register",
@@ -1784,6 +1785,7 @@ async fn map_groups_locations_redacts_others_and_reports_latency() {
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
     // Re-registration also preserves the stored position.
+    let join_token = enrollment_token(&mut admin).await;
     let (code, body) = admin
         .post(
             "/api/nodes/register",
@@ -2197,6 +2199,27 @@ async fn enrollment_tokens_are_admin_bound_and_claim_one_server() {
         .await;
     assert_eq!(code, StatusCode::OK, "{joined_bob}");
     assert_eq!(joined_bob["owner"], "bob");
+
+    // Legacy mesh-wide join tokens and missing tokens are rejected.
+    for bad_token in ["", "amj_legacy_join_token"] {
+        let (code, _) = Http::new(&server.base)
+            .post("/api/mesh/join", json!({"token": bad_token}))
+            .await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        let (code, _) = Http::new(&server.base)
+            .post(
+                "/api/nodes/register",
+                json!({
+                    "id": "node-legacy",
+                    "name": "node-legacy",
+                    "hostname": "node-legacy-host",
+                    "version": "test",
+                    "token": bad_token,
+                }),
+            )
+            .await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+    }
 
     // First server node registration claims the token and overrides any
     // client-supplied owner with the token's admin.

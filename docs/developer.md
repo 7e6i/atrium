@@ -95,7 +95,7 @@ three nodes.
    `tailscale serve --bg --tcp=7362 tcp://127.0.0.1:7362`.
 2. On each additional server machine, install the binary and join with
    `sudo ~/.local/bin/atrium setup --preset server --mesh-url http://<mesh>:7361
-   --join-token <join-token> --location <place>` (unique location per machine,
+   --join-token <enrollment-token> --location <place>` (unique location per machine,
    e.g. `home-apartment`, `brother-house`, `cousin-house`). Use the **Add
    server** dialog in the Server tab to copy the filled-in command.
 3. Verify `curl -s http://<coordinator>:7362/api/status` reports three online
@@ -143,7 +143,7 @@ three nodes.
   `/etc/systemd/system` (the units run as the installing user, `User=...`).
   They start at boot without a login session. Additional servers join rqlited
   with `-raft-non-voter` by default via
-  `atrium setup --preset server --mesh-url ... --join-token ...`; the first
+  `atrium setup --preset server --mesh-url ... --join-token <enrollment-token>`; the first
   node is the voting member. Manage with
   `sudo systemctl status atrium-server.service` /
   `sudo journalctl -u atrium-server.service -f`.

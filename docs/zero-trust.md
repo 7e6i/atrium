@@ -137,7 +137,7 @@ Development components use the same binary and installer but isolated ports
 (`~/Atrium-dev`, `~/atrium-data-dev`, edge `127.0.0.1:8080`) and systemd/launchd
 units. Enable them interactively at install (`--dev` / ATRIUM_COMPONENTS
 including `*-dev`), or later with e.g.
-`atrium components enable client-dev --server http://127.0.0.1:7461 --owner dev`.
+`atrium components enable client-dev --server http://127.0.0.1:7461`.
 They can run alongside the production components on the same machine.
 
 - The Linux installer prompts for component selection on fresh interactive
@@ -149,7 +149,8 @@ They can run alongside the production components on the same machine.
   component later without reinstalling; disabling stops/removes its unit and
   keeps config/data.
 - `atrium components enable server` requires an explicit `--bootstrap` (first
-  server), `--server URL --join-token TOKEN` (join an existing mesh), or an
+  server), `--server URL --join-token ENROLLMENT_TOKEN` (join an existing
+  mesh), or an
   existing config; server+storage can be colocated as
   separate services. Storage runs `atrium storage run` which registers its
   encrypted blob volume with the coordinator.
