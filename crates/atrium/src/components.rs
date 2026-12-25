@@ -394,6 +394,8 @@ fn sudo_nopass() -> bool {
     !is_root()
         && Command::new("sudo")
             .args(["-n", "true"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .map(|s| s.success())
             .unwrap_or(false)

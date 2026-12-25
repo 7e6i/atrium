@@ -363,6 +363,7 @@ elif [ -n "$FLAG_CLIENT" ] || [ -n "$FLAG_STORAGE" ] || [ -n "$FLAG_SERVER" ] ||
   storage_dev="${FLAG_STORAGE_DEV:-${FLAG_DEV:-0}}"
   server_dev="${FLAG_SERVER_DEV:-${FLAG_DEV:-0}}"
 elif [ "$HAS_EXISTING" -eq 1 ]; then
+  log "Found existing component selection in $COMPONENTS_REGISTRY; preserving it (pass --components=... to change it, or move the file to re-run the prompts)"
   current="$("$BIN_DIR/atrium" components current 2>/dev/null || true)"
   old_ifs="$IFS"; IFS=,
   for c in $current; do
