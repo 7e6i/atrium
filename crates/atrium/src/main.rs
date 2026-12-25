@@ -8,6 +8,7 @@ use std::ffi::OsString;
 mod components;
 mod mesh;
 mod service;
+mod setup;
 mod upgrade;
 
 #[derive(Parser, Debug)]
@@ -37,6 +38,11 @@ enum Cmd {
     },
     /// Manage installed components (client, storage, server).
     Components {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    /// Configure components and install system services (requires sudo).
+    Setup {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -91,7 +97,7 @@ fn with_prog(extra: Vec<OsString>) -> Vec<OsString> {
 fn parse_cli_with_leading_config() -> Cli {
     let raw: Vec<OsString> = std::env::args_os().collect();
     let known = [
-        "run", "server", "client", "components", "storage", "node", "coord", "control", "edge",
+        "run", "server", "client", "components", "setup", "storage", "node", "coord", "control", "edge",
         "mesh", "join", "upgrade", "service",
     ];
     let found = raw
@@ -165,6 +171,7 @@ async fn main() -> Result<()> {
             atrium_client::run_with_args(v).await
         }
         Some(Cmd::Components { args }) => components::run_with_args(args).await,
+        Some(Cmd::Setup { args }) => setup::run(args).await,
         Some(Cmd::Storage { args }) => components::run_storage(args).await,
         Some(Cmd::Node { args }) => atrium_storage::run_with_args(with_prog(args)).await,
         Some(Cmd::Coord { args }) => atrium_coord::run_with_args(with_prog(args)).await,

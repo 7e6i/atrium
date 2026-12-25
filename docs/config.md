@@ -29,7 +29,7 @@ Configs live under `%ProgramData%\atrium\` with the same names
 and `service.json` describes the components supervised by the `AtriumNode`
 Windows service.
 
-## Installer defaults
+## Setup defaults
 
 Defaults can be changed later by editing with `atrium components enable ...`
 or from the web/GUI configuration screens. Running the installer again keeps
@@ -70,8 +70,8 @@ questions while still letting you override each one:
 | Custom | Yes | Yes | No | follows Client | No |
 
 The same presets are available non-interactively with
-`--preset server|client|custom` / `ATRIUM_PRESET`. `--components` overrides a
-preset. See [components.md](components.md#setup-presets).
+`sudo atrium setup --preset server|client|custom --yes`; `--components`
+overrides a preset. See [components.md](components.md#setup-presets).
 
 When Storage is selected, the installer then asks for the storage defaults:
 
@@ -106,13 +106,13 @@ and usage.
 
 ## Service scope
 
-Linux, macOS and Windows use system services at boot. Running the Linux/macOS
-installer without sudo stages the binary only; running it with sudo configures
-components and installs system services. Component commands that touch services
-(`atrium components enable|disable|restart`) require sudo/Administrator
-elevation and fail cleanly before changing anything if run without it. On
-Linux, `sudo` installs use `SUDO_USER` to keep configuration, binaries and data
-in your home directory and fix their ownership.
+Linux, macOS and Windows use system services at boot. On Linux the curl
+installer only stages the binary without sudo; `sudo /path/to/atrium setup`
+configures components and installs system services. `atrium components
+enable|disable|restart` touch services and require sudo/Administrator
+elevation, failing cleanly before changing anything if run without it. When run
+via sudo, setup uses `SUDO_USER` to keep configuration, binaries and data in
+your home directory and fix their ownership.
 
 ## Changing settings later
 
@@ -121,9 +121,9 @@ in your home directory and fix their ownership.
 atrium components status
 
 # Reconfigure a component (existing values are preserved unless flags change)
-atrium components enable storage --volume /srv/atrium=500G
-atrium components enable client --server http://server.example.com:7361
-atrium components restart
+sudo atrium components enable storage --volume /srv/atrium=500G
+sudo atrium components enable client --server http://server.example.com:7361
+sudo atrium components restart
 ```
 
 The API and GUI expose the same storage capacities, owner allowances,

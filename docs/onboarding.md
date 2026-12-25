@@ -8,36 +8,47 @@ unowned (`default`) server node.
 
 ## 1. Install the server
 
-On the always-on machine, run the installer and choose the **Server** preset
-(or answer the component prompts so Server and Storage are yes, Client/GUI are
-no):
+On the always-on machine, install the binary without sudo:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
 ```
 
-No `--owner` is needed for a server install. Service/component setup requires
-sudo: running `install.sh` without sudo only installs the binary, and
-`atrium components enable|disable|restart` without sudo fails with instructions
-to re-run with sudo. When the components finish starting, the admin UI is
-reachable at `http://<server-host>:7361`.
-
-You can also be explicit:
+Then run the explicit privileged setup step:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh -s -- \
-  --preset server
+sudo ~/.local/bin/atrium setup
 ```
+
+Choose the **Server** preset (or answer the component prompts so Server and
+Storage are yes, Client/GUI are no). You can also be explicit:
+
+```sh
+sudo ~/.local/bin/atrium setup --preset server
+```
+
+No owner is needed for a server install. `atrium setup` writes configs as the
+invoking user (via `SUDO_USER`) and installs systemd units in
+`/etc/systemd/system`. Direct component commands also require sudo and fail
+cleanly if run without it. When the components finish starting, the admin UI
+is reachable at `http://<server-host>:7361`.
 
 ## 2. Install the client and GUI
 
-On the laptop/desktop, run the installer and choose the **Client** preset.
-When it asks for the server URL, enter the server’s control-plane address
-(for example `http://server.tailnet.ts.net:7361`).
+On the laptop/desktop, again install the binary without sudo, then run setup:
 
-The installer configures the client with that server URL and starts the local
-client UI/GUI. It does **not** need an owner name yet; the first sign-in or
-account setup binds the client to the mesh account.
+```sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+sudo ~/.local/bin/atrium setup
+```
+
+Choose the **Client** preset. When it asks for the server URL, enter the
+server’s control-plane address (for example
+`http://server.tailnet.ts.net:7361`), or pass `--mesh-url` to `atrium setup`.
+
+Setup configures the client with that server URL and starts the local client
+UI/GUI. It does **not** need an owner name yet; the first sign-in or account
+setup binds the client to the mesh account.
 
 ## 3. First run: create the administrator account
 

@@ -5,15 +5,16 @@ choose. Components are independent, can be enabled side by side, and are
 recorded in `~/.config/atrium/components.json` (Linux/macOS) or
 `%ProgramData%\atrium\components.json` (Windows).
 
-The installer asks which components to enable on a fresh machine. You can also
-pass an explicit list with `--components client,storage,...` (or
-`ATRIUM_COMPONENTS=...`), and change components later with
-`atrium components enable|disable`.
+The Linux installer only installs the `atrium` binary. Run `sudo atrium setup`
+to choose components, write configs, and install system services. You can also
+pass an explicit list with `sudo atrium setup --components client,storage,...`,
+and change components later with `sudo atrium components enable|disable`.
 
 ## Setup presets
 
-Interactive installs begin with a starting-point question that sets the
-defaults for the component questions; every component can still be overridden:
+Interactive `sudo atrium setup` runs begin with a starting-point question that
+sets the defaults for the component questions; every component can still be
+overridden:
 
 ```text
 Set up this machine as:
@@ -31,10 +32,9 @@ Choose a starting point [1/2/3] (default 2):
 | GUI | No | Yes | follows Client |
 | Dev components | No | No | No |
 
-Non-interactive installs can use `--preset server|client|custom` (or
-`ATRIUM_PRESET=...`). An explicit `--components` list takes precedence over the
-preset. The dev-components question stays separate and defaults to No in every
-preset.
+Non-interactive setup can use `sudo atrium setup --preset server|client|custom`
+with `--yes`. An explicit `--components` list takes precedence over the preset.
+The dev-components question stays separate and defaults to No in every preset.
 
 ## Components
 
@@ -129,18 +129,17 @@ All platforms use **system services** at boot. Service operations require
 elevation and fail without it; there is no per-user service fallback and no
 partial configuration.
 
-- **Linux:** the installer can be run without sudo to install the binary only;
-  it prints the sudo command for component/service setup. Running the installer
-  with `sudo` configures components and installs systemd units in
-  `/etc/systemd/system/atrium-*.service`, running as the invoking user through
-  `User=`/`Group=`. The installer preserves the invoking user's home/files via
+- **Linux:** `install.sh` without sudo installs the binary only. Then
+  `sudo /path/to/atrium setup` configures components and installs systemd units
+  in `/etc/systemd/system/atrium-*.service`, running as the invoking user
+  through `User=`/`Group=`. Setup preserves the invoking user's home/files via
   `SUDO_USER` and removes legacy per-user units when installing system units.
   CLI service commands (`atrium components enable|disable|restart` for
   service components) require sudo and otherwise fail with a clear “run with
   sudo” message before changing any files.
-- **macOS:** the installer without sudo stages the binary only; running with
-  `sudo` configures components and installs system LaunchDaemons in
-  `/Library/LaunchDaemons/net.atrium.*.plist`.
+- **macOS:** `scripts/install-macos.sh` without sudo stages the binary only;
+  running with `sudo` configures components and installs system LaunchDaemons
+  in `/Library/LaunchDaemons/net.atrium.*.plist`.
 - **Windows:** the `AtriumNode` Windows service (installed from an elevated
   PowerShell, required) supervises enabled child components at boot. Component
   service commands also require an elevated PowerShell.
@@ -149,14 +148,13 @@ Change components later with:
 
 ```bash
 atrium components status
-atrium components enable storage --help
-atrium components disable client
-atrium components restart
+sudo atrium components enable storage --help
+sudo atrium components disable client
+sudo atrium components restart
 ```
 
-Re-running `install.sh` preserves the existing component selection in
-`components.json`; pass `--components ...` to change it explicitly or move the
-file to see the interactive prompts again.
+Re-running `sudo atrium setup` re-applies component selection; existing config
+and data are preserved by component enable/disable operations.
 
 Server installs do not require an owner. The first client onboarding flow
 creates the administrator account and claims the server node. See

@@ -130,7 +130,7 @@ fn passwd_home(user: &str) -> Option<PathBuf> {
     None
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     #[cfg(unix)]
     if let Some(user) = sudo_target_user() {
         if let Some(home) = passwd_home(&user) {
@@ -773,7 +773,7 @@ fn remove_gui_launcher(dev: bool) {
 #[cfg(not(target_os = "linux"))]
 fn remove_gui_launcher(_dev: bool) {}
 
-fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
+pub(crate) fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
     let opts: ClientOpts = parse_component(if dev { "client-dev" } else { "client" }, args)?;
     require_service_admin(if dev { "enable client-dev" } else { "enable client" })?;
     let config_path = client_config_path_for(dev);
@@ -906,7 +906,7 @@ fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
     Ok(())
 }
 
-fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
+pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     let opts: StorageOpts = parse_component(if dev { "storage-dev" } else { "storage" }, args)?;
     require_service_admin(if dev { "enable storage-dev" } else { "enable storage" })?;
     let path = storage_config_path_for(dev);
@@ -1031,7 +1031,7 @@ fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     Ok(())
 }
 
-fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
+pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     let comp_name = if dev { "server-dev" } else { "server" };
     require_service_admin(&format!("enable {comp_name}"))?;
     let opts: ServerOpts = parse_component(comp_name, args)?;
@@ -1435,7 +1435,7 @@ fn install_file(src: &str, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn enable_gui(args: Vec<OsString>) -> Result<()> {
+pub(crate) fn enable_gui(args: Vec<OsString>) -> Result<()> {
     let opts: GuiOpts = parse_component("gui", args)?;
     download_gui_binary(opts.force)?;
     #[cfg(target_os = "linux")]

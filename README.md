@@ -14,7 +14,11 @@ Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
 **Linux / macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh
+# 1) Install the binary (no sudo)
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+
+# 2) Configure components and install system services (sudo required)
+sudo ~/.local/bin/atrium setup
 ```
 
 **Windows** (PowerShell as Administrator) — joins an existing mesh
@@ -27,7 +31,7 @@ $env:ATRIUM_LOCATION    = "desktop"
 irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
 ```
 
-On Linux the installer offers independent components:
+On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
 
 - **Client** (default on) — local data key, client-side encryption/decryption,
   sync and local UI on `http://127.0.0.1:7360`.
@@ -37,30 +41,29 @@ On Linux the installer offers independent components:
   asks for a storage volume (default `~/atrium-data`) and storage capacity
   (default 100 GiB).
 - **Server** (default off) — control plane/coordination and rqlite
-  (`atrium-rqlited.service` + `atrium-server.service`). Enable with
-  `--server` / `--components server,storage`; first server bootstraps a mesh,
+  (`atrium-rqlited.service` + `atrium-server.service`). Setup presets or
+  `--components server,storage` select them; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-Running the Linux installer without sudo installs the binary only and prints
-the sudo command to configure components/services. Running it with sudo
-(`curl ... | sudo sh`) configures components and installs system-wide systemd
-units in `/etc/systemd/system` (running as you via `User=`), preserving your
-home and file ownership via `SUDO_USER`. Component commands that manage
-services (`sudo atrium components enable|disable|restart ...`) also require
-sudo and fail cleanly without writing partial config if invoked without it.
-On Windows the installer requires an elevated PowerShell. The selection is
+The Linux installer only downloads/stages `~/.local/bin/atrium` and never
+needs sudo. The explicit `sudo /path/to/atrium setup` step writes component
+configs as you (via `SUDO_USER`) and installs system-wide systemd units in
+`/etc/systemd/system` running as you via `User=`. Component commands that
+manage services (`sudo atrium components enable|disable|restart ...`) also
+require sudo and fail cleanly without changing files if run without it. On
+Windows the installer requires an elevated PowerShell. The selection is
 persisted in `~/.config/atrium/components.json`. Add or remove components
-later:
+later (all with sudo on Linux):
 
 ```bash
 atrium components status
-atrium components enable client --server http://<mesh> --volume ~/Atrium
-atrium components enable storage --coordinator http://<mesh> --volume /srv/atrium=500G
-atrium components enable server --bootstrap
-atrium components disable client
+sudo atrium components enable client --server http://<mesh> --volume ~/Atrium
+sudo atrium components enable storage --coordinator http://<mesh> --volume /srv/atrium=500G
+sudo atrium components enable server --bootstrap
+sudo atrium components disable client
 ```
 
-Optional dev/test copies — `client-dev`, `storage-dev`, `server-dev` — run alongside production using ports 7460-7463 (rqlite 4401/4402), separate config/key files and defaults (`~/Atrium-dev`, `~/atrium-data-dev`). Enable them in the installer prompt/`--dev`/`ATRIUM_COMPONENTS=...,client-dev,...` or later with `atrium components enable client-dev ...`.
+Optional dev/test copies — `client-dev`, `storage-dev`, `server-dev` — run alongside production using ports 7460-7463 (rqlite 4401/4402), separate config/key files and defaults (`~/Atrium-dev`, `~/atrium-data-dev`). Enable them in the `atrium setup` prompt or later with `sudo atrium components enable client-dev ...`.
 
 See [`docs/components.md`](docs/components.md) for what each component does and recommended machine layouts, and [`docs/config.md`](docs/config.md) for config file locations, defaults, ports, and capacity/usage terminology.
 
@@ -71,10 +74,8 @@ macOS install/service setup: `scripts/install-macos.sh` (launchd LaunchDaemons).
 Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
 
 
-Non-interactive installs default to `client,storage` (plus GUI) and accept
-`--preset server|client|custom`, `ATRIUM_COMPONENTS=client,storage,server`, or
-component flags `--client/--no-client`, `--storage/--no-storage`,
-`--server/--no-server`.
+Non-interactive setup accepts `sudo atrium setup --preset server|client|custom`
+(or `--components client,storage,...`) and `--yes`; see `atrium setup --help`.
 
 The installer and `atrium components` also support the zero-trust client/server
 architecture: keys/encryption stay on clients, servers route and store
@@ -98,7 +99,8 @@ mesh UI (or pass `--mesh-url`, `--owner`, `--token` and `--location`).
 ### Upgrade or reset a test mesh
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo ATRIUM_UPGRADE=1 sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | ATRIUM_UPGRADE=1 sh
+sudo atrium components restart
 atrium upgrade            # or, from an installed binary; --channel dev for dev builds
 atrium --version          # CalVer, e.g. 2026.12.23.57
 
