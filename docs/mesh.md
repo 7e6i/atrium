@@ -66,7 +66,7 @@ Tailscale. Public exposure is optional and covered by
 
 Joining requires a **mesh join token** plus a **per-node token** issued at
 registration. Node/agent API calls require the node token. The old open
-register/claim flow is gone.
+register/claim flow and legacy `atrium join` CLI command are gone.
 
 ## Node management from the web
 
@@ -78,16 +78,28 @@ key. There is no local UI for this on the node itself.
 
 ## Bootstrapping
 
-- The first node bootstraps rqlite. The installer does this by default, or run
-  `atrium node init`.
-- Additional nodes join the rqlite cluster and mesh:
+- The first server bootstraps rqlite:
 
   ```bash
-  atrium join http://<mesh-url> --owner <user> --token <join-token>
+  sudo ~/.local/bin/atrium setup --preset server
   ```
 
-  `atrium join` writes the local-node config pointing the control plane and
-  coordinator at `127.0.0.1`, then starts the local stack.
+  The first account created through a client claims the server node and
+  becomes the mesh administrator.
+- Additional servers join an existing mesh from the **Add server** dialog on
+  the Server tab, or with the same values on the CLI:
+
+  ```bash
+  sudo ~/.local/bin/atrium setup --preset server \
+    --mesh-url http://<mesh-url>:7361 --join-token <join-token>
+  ```
+
+  Setup validates the mesh join token via `/api/mesh/join`, discovers a voting
+  rqlite member, and starts the local rqlited with `-join <raft-addr>
+  -raft-non-voter`. The new server replicates the existing mesh metadata
+  (users, sessions, nodes, mesh config) and serves the control plane and
+  coordinator against its local rqlite replica. Replicas can be promoted to
+  voting members later from **Server → RQLite metadata**.
 
 ## Deployment scope
 

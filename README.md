@@ -105,8 +105,14 @@ components, so `atrium.exe components enable|disable client|storage|server`
 works later without reinstalling. Client UI: <http://localhost:7360>; server
 admin UI: <http://localhost:7361>.
 
-To add another Linux node, run the same installer there and join it from the
-mesh UI (or pass `--mesh-url`, `--owner`, `--token` and `--location`).
+To add another server to an existing mesh, run the installer there and join it
+with the mesh URL and join token from the **Add server** dialog in the Server
+tab (or pass them explicitly):
+
+```bash
+sudo ~/.local/bin/atrium setup --preset server \
+  --mesh-url http://<mesh-host>:7361 --join-token <join-token>
+```
 
 ### Upgrade or reset a test mesh
 
@@ -140,10 +146,10 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
   coordinator, control plane/UI, and optional entrypoint at
   `http://localhost:7361`. Snapshots Atrium roots into the owner's repository
   and reports status to the mesh.
-- **`atrium node init`** — bootstrap a first node and its rqlite cluster
-  (installer default).
-- **`atrium join <mesh-url>`** — join an existing mesh with `--owner` and
-  `--token`, write local-node config, and start the local stack.
+- **`atrium setup`** — choose and configure components (client, storage,
+  server, GUI) and install system services. The server preset bootstraps the
+  first server; pass `--mesh-url` and `--join-token` to join an existing mesh
+  as an additional server (non-voting rqlite replica by default).
 - **`atrium node`** — storage capability. Serves restic repositories over the
   restic REST protocol, with per-volume hard capacity limits.
 - **`atrium coord`** — coordinator capability: node registry/health, repository
@@ -151,9 +157,6 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 - **`atrium control`** — control plane (web UI + management API): users,
   sessions, nodes, desired config, mesh config/join tokens, usage/capacity,
   installers, node directory, ingress.
-- **`atrium join`** — join this node to an existing mesh (writes its config,
-  registers it with the mesh join token and the node token). Joined nodes run
-  rqlite as non-voting replicas by default. See [`docs/mesh.md`](docs/mesh.md).
 - **`atrium mesh status|reset`** — local mesh metadata helpers.
 - **`atrium edge`** — the optional entrypoint: a routing-only load balancer in
   front of the control plane and coordinator, in-process on each node. It

@@ -23,9 +23,13 @@ struct SetupArgs {
     /// Explicit component list (overrides preset/prompts).
     #[arg(long)]
     components: Option<String>,
-    /// Control-plane URL for client/storage components on another machine.
+    /// Control-plane URL for client/storage components on another machine, or
+    /// the existing mesh URL when joining as an additional server.
     #[arg(long)]
     mesh_url: Option<String>,
+    /// Mesh join token used when joining an existing mesh as an additional server.
+    #[arg(long = "join-token", alias = "token")]
+    join_token: Option<String>,
     /// Optional dev control-plane URL when it differs from `--mesh-url`.
     #[arg(long)]
     dev_mesh_url: Option<String>,
@@ -591,6 +595,26 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         bail!("storage capacity must be a positive number");
     }
     let mut mesh_url = opts.mesh_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string();
+    let mut join_token = opts.join_token.clone().unwrap_or_default().trim().to_string();
+    let mut server_join = false;
+    if sel.server {
+        if opts.mesh_url.is_none() && interactive {
+            let ans = ask_line(
+                "\n\tJoin an existing mesh? Server URL (leave blank to create a new mesh): ",
+            );
+            if !ans.is_empty() {
+                mesh_url = ans.trim().trim_end_matches('/').to_string();
+            }
+        }
+        server_join = !mesh_url.is_empty();
+        if server_join && join_token.is_empty() && interactive {
+            let ans = ask_line("\tMesh join token: ");
+            join_token = ans.trim().to_string();
+        }
+        if server_join && join_token.is_empty() {
+            bail!("--join-token is required when --mesh-url points at an existing mesh");
+        }
+    }
     if sel.client && mesh_url.is_empty() {
         if interactive {
             let ans = ask_line("\n\tConfigure client\n\tServer URL [http://127.0.0.1:7361]: ");
@@ -602,7 +626,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             mesh_url = "http://127.0.0.1:7361".to_string();
         }
     }
-    let prod_control = if sel.server && opts.mesh_url.is_none() {
+    let prod_control = if sel.server && !server_join {
         "http://127.0.0.1:7361".to_string()
     } else if !mesh_url.is_empty() {
         mesh_url.clone()
@@ -637,7 +661,19 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     }
 
     if sel.server {
-        let mut args = vec!["--bootstrap".to_string(), "--location".to_string(), location.clone(), "--id".to_string(), host.clone()];
+        let mut args = Vec::new();
+        if server_join {
+            args.push("--server".to_string());
+            args.push(mesh_url.clone());
+            args.push("--join-token".to_string());
+            args.push(join_token.clone());
+        } else {
+            args.push("--bootstrap".to_string());
+        }
+        args.push("--location".to_string());
+        args.push(location.clone());
+        args.push("--id".to_string());
+        args.push(host.clone());
         if let Some(edge) = opts.edge_bind.as_deref() {
             args.push("--edge-bind".to_string());
             args.push(edge.to_string());
@@ -740,6 +776,17 @@ fn target_user_name() -> String {
         .unwrap_or_else(|| "atrium".to_string())
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn node_rqlite_join(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    config["rqlite_join"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 #[cfg(target_os = "windows")]
 fn tailscale_ipv4() -> String {
     for candidate in ["tailscale", r"C:\Program Files\Tailscale\tailscale.exe"] {
@@ -793,6 +840,7 @@ fn install_windows_service(host: &str) -> Result<()> {
     if rqlite_exe.is_file() {
         let rqlite_dir = base.join("data").join("rqlite");
         std::fs::create_dir_all(&rqlite_dir)?;
+        let rqlite_join = node_rqlite_join(&base.join("node.json"));
         let mut rq_args = vec![
             "-node-id".to_string(), host.to_string(),
             "-http-addr".to_string(), "0.0.0.0:4001".to_string(),
@@ -807,6 +855,11 @@ fn install_windows_service(host: &str) -> Result<()> {
             rq_args.push(format!("{adv}:4001"));
             rq_args.push("-raft-adv-addr".to_string());
             rq_args.push(format!("{adv}:4002"));
+        }
+        if let Some(join) = rqlite_join.as_deref() {
+            rq_args.push("-join".to_string());
+            rq_args.push(join.to_string());
+            rq_args.push("-raft-non-voter".to_string());
         }
         rq_args.push(rqlite_dir.to_string_lossy().to_string());
         children.push(serde_json::json!({
@@ -1069,6 +1122,12 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
                 "-http-adv-addr".to_string(), format!("{adv}:4001"),
                 "-raft-adv-addr".to_string(), format!("{adv}:4002"),
             ];
+            let join = node_rqlite_join(&config_dir.join("node.json"));
+            if let Some(join) = join.as_deref() {
+                args.push("-join".to_string());
+                args.push(join.to_string());
+                args.push("-raft-non-voter".to_string());
+            }
             let data = home.join(".local").join("share").join("atrium").join("rqlite");
             std::fs::create_dir_all(&data)?;
             chown_target(&data);

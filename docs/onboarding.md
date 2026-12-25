@@ -33,6 +33,19 @@ invoking user (via `SUDO_USER`) and installs systemd units in
 cleanly if run without it. When the components finish starting, the admin UI
 is reachable at `http://<server-host>:7361`.
 
+To add another server to an existing mesh, use the **Add server** dialog in the
+Server tab and run its generated command on the new machine (or pass the same
+values yourself):
+
+```sh
+sudo ~/.local/bin/atrium setup --preset server \
+  --mesh-url http://primary.tailnet.ts.net:7361 --join-token <join-token>
+```
+
+The new server joins the rqlite cluster as a non-voting replica and receives
+the existing mesh metadata automatically. Promote it to a voting member from
+**Server → RQLite metadata** once it is online.
+
 ## 2. Install the client and GUI
 
 On the laptop/desktop, again install the binary without sudo, then run setup:
@@ -98,7 +111,8 @@ account does not give access to anyone else’s data key.
 - **Node owners** can edit their own node settings, volumes/capacities, and
   restart/upgrade their own components.
 - **Administrators** get the **Server** tab in the GUI: users, invite codes,
-  mesh/ingress settings, join token, rqlite membership, edge resolver and
+  mesh/ingress settings, join token, the **Add server** dialog for joining an
+  additional server node, rqlite membership, edge resolver and
   mesh-wide node/component overview. Administrators can see all nodes and
   their capacity/status and use operational controls (restart/upgrade/edge),
   while other owners’ private hostnames, filesystem paths and map positions

@@ -1,5 +1,5 @@
 //! Atrium: one program. Every installed instance is a node running the same
-//! stack; the commands below are the roles inside it and the join/upgrade tools.
+//! stack; the commands below are the roles inside it and the setup/upgrade tools.
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -66,11 +66,6 @@ enum Cmd {
         #[command(subcommand)]
         cmd: mesh::MeshCmd,
     },
-    /// Join an existing mesh: write this node's config and register it.
-    Join {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
-    },
     /// Run the central control plane (web UI + management API).
     Control {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -98,7 +93,7 @@ fn parse_cli_with_leading_config() -> Cli {
     let raw: Vec<OsString> = std::env::args_os().collect();
     let known = [
         "run", "server", "client", "components", "setup", "storage", "node", "coord", "control", "edge",
-        "mesh", "join", "upgrade", "service",
+        "mesh", "upgrade", "service",
     ];
     let found = raw
         .iter()
@@ -176,11 +171,6 @@ async fn main() -> Result<()> {
         Some(Cmd::Node { args }) => atrium_storage::run_with_args(with_prog(args)).await,
         Some(Cmd::Coord { args }) => atrium_coord::run_with_args(with_prog(args)).await,
         Some(Cmd::Mesh { cmd }) => mesh::run(cmd).await,
-        Some(Cmd::Join { args }) => {
-            let mut v = vec![OsString::from("atrium"), OsString::from("join")];
-            v.extend(args);
-            atrium_node::run_with_args(v).await
-        }
         Some(Cmd::Control { args }) => atrium_control::run_with_args(with_prog(args)).await,
         Some(Cmd::Edge { args }) => atrium_control::edge::run_with_args(with_prog(args)).await,
         Some(Cmd::Upgrade(args)) => upgrade::run(args).await,

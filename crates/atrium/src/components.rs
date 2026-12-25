@@ -14,7 +14,7 @@ use atrium_client::key;
 use atrium_storage::NodeConfig as StorageNodeConfig;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -363,6 +363,13 @@ struct ServerOpts {
     config: Option<PathBuf>,
     #[arg(long)]
     bootstrap: bool,
+    /// Existing mesh control-plane URL. With no existing config, join that
+    /// mesh instead of bootstrapping a new one.
+    #[arg(long = "server", alias = "mesh-url")]
+    server: Option<String>,
+    /// Mesh join token used when joining an existing mesh with --server.
+    #[arg(long = "join-token", alias = "token")]
+    join_token: Option<String>,
     #[arg(long)]
     owner: Option<String>,
     #[arg(long)]
@@ -1031,6 +1038,27 @@ pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     Ok(())
 }
 
+fn fetch_server_join(server: &str, token: &str) -> Result<Value> {
+    let base = server.trim().trim_end_matches('/');
+    if base.is_empty() {
+        bail!("--server URL is empty");
+    }
+    let url = format!("{base}/api/mesh/join");
+    let response = ureq::post(&url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send_json(json!({"token": token}))
+        .map_err(|err| match err {
+            ureq::Error::Status(code, resp) => {
+                let body = resp.into_string().unwrap_or_default();
+                anyhow::anyhow!("join mesh at {url} failed ({code}): {body}")
+            }
+            ureq::Error::Transport(err) => anyhow::anyhow!("join mesh at {url} failed: {err}"),
+        })?;
+    response
+        .into_json::<Value>()
+        .with_context(|| format!("parse mesh join response from {url}"))
+}
+
 pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     let comp_name = if dev { "server-dev" } else { "server" };
     require_service_admin(&format!("enable {comp_name}"))?;
@@ -1052,13 +1080,62 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
             hostname()
         }
     };
+    let join_mesh = opts
+        .server
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let join_token_arg = opts
+        .join_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut rqlite_join = opts
+        .rqlite_join
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut joined_new = false;
     if !config_path.is_file() {
-        if !opts.bootstrap {
-            bail!(
-                "no server config at {} (pass --bootstrap to create the first server, or --config PATH)",
-                config_path.display()
-            );
-        }
+        let join_token = if let Some(server_url) = join_mesh.as_deref() {
+            let token = join_token_arg.clone().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--join-token is required when joining an existing mesh with --server"
+                )
+            })?;
+            let joined_info = fetch_server_join(server_url, &token)?;
+            if rqlite_join.is_none() {
+                let target = joined_info["server_join"]["rqlite_join"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !target.is_empty() {
+                    rqlite_join = Some(target);
+                }
+            }
+            if rqlite_join.is_none() {
+                let detail = joined_info["server_join"]["error"]
+                    .as_str()
+                    .unwrap_or("no voting rqlite member reported");
+                bail!(
+                    "could not determine an rqlite join address from {server_url} ({detail}); pass --rqlite-join HOST:4002"
+                );
+            }
+            joined_new = true;
+            Some(token)
+        } else {
+            if !opts.bootstrap {
+                bail!(
+                    "no server config at {} (pass --bootstrap for the first server, or --server URL --join-token TOKEN to join an existing mesh)",
+                    config_path.display()
+                );
+            }
+            None
+        };
         let owner = opts.owner.clone().unwrap_or_else(|| "default".to_string());
         let location = opts.location.clone().unwrap_or_else(|| "default".to_string());
         let id = opts.id.clone().unwrap_or_else(default_id);
@@ -1087,16 +1164,33 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
                 "personal_volumes": [],
                 "storage_volumes": []
             },
-            "join_token": null,
+            "join_token": join_token,
+            "rqlite_join": rqlite_join.clone(),
             "local_dirty": true
         });
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&config_path, serde_json::to_vec_pretty(&node_config)?)?;
-        println!("Bootstrapped server config at {}", config_path.display());
+        if joined_new {
+            println!(
+                "Joined mesh {}; wrote server config at {}",
+                join_mesh.as_deref().unwrap_or(""),
+                config_path.display()
+            );
+        } else {
+            println!("Bootstrapped server config at {}", config_path.display());
+        }
     }
     let node_cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config_path)?)?;
+    let is_joined = !node_cfg["join_token"].as_str().unwrap_or("").trim().is_empty();
+    if rqlite_join.is_none() {
+        rqlite_join = node_cfg["rqlite_join"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
     let node_id = node_cfg["id"].as_str().unwrap_or(&hostname()).to_string();
     let rqlited = find_rqlited()?;
     let adv = opts
@@ -1131,7 +1225,7 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
         "-raft-adv-addr".into(),
         format!("{adv}:{rqlite_raft_port}"),
     ];
-    if let Some(join) = opts.rqlite_join.as_deref() {
+    if let Some(join) = rqlite_join.as_deref() {
         rqlite_args.push("-join".into());
         rqlite_args.push(join.to_string());
         rqlite_args.push("-raft-non-voter".into());
@@ -1174,6 +1268,7 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     }
     let env = vec![
         format!("ATRIUM_RQLITE_URL=http://127.0.0.1:{rqlite_http_port}"),
+        format!("NODE_ID={node_id}"),
         "ATRIUM_MESH_INPROCESS=1".to_string(),
         "ATRIUM_ZERO_TRUST=1".to_string(),
         "ATRIUM_SERVER_ROLE=1".to_string(),
@@ -1198,10 +1293,17 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     save_components(&c)?;
     if install_system_unit(server_unit_name, &server_unit_fixed)? {
         println!("Enabled and started {server_unit_name}.service");
-        println!(
-            "Admin setup: open http://127.0.0.1:{} to create the first account.",
-            listen.rsplit(':').next().unwrap_or("7361")
-        );
+        if is_joined {
+            println!(
+                "Joined server is syncing mesh metadata; sign in via the existing mesh UI or http://127.0.0.1:{}.",
+                listen.rsplit(':').next().unwrap_or("7361")
+            );
+        } else {
+            println!(
+                "Admin setup: open http://127.0.0.1:{} to create the first account.",
+                listen.rsplit(':').next().unwrap_or("7361")
+            );
+        }
     } else {
         println!("Server enabled. Start it with: {exec}");
     }
@@ -1684,6 +1786,23 @@ mod tests {
         assert_eq!(vol.path, "/tmp/atrium");
         assert_eq!(vol.quota_bytes, Some(2 * 1024 * 1024 * 1024));
         assert!(parse_volume_entry("/tmp/atrium").is_err());
+    }
+
+    #[test]
+    fn server_opts_accept_join_url_and_token() {
+        let opts: ServerOpts = parse_component(
+            "server",
+            vec![
+                "--server".into(),
+                "http://mesh:7361".into(),
+                "--join-token".into(),
+                "amj_test".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(opts.server.as_deref(), Some("http://mesh:7361"));
+        assert_eq!(opts.join_token.as_deref(), Some("amj_test"));
+        assert!(!opts.bootstrap);
     }
 }
 

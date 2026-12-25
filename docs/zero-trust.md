@@ -149,7 +149,8 @@ They can run alongside the production components on the same machine.
   component later without reinstalling; disabling stops/removes its unit and
   keeps config/data.
 - `atrium components enable server` requires an explicit `--bootstrap` (first
-  server) or an existing config/join path; server+storage can be colocated as
+  server), `--server URL --join-token TOKEN` (join an existing mesh), or an
+  existing config; server+storage can be colocated as
   separate services. Storage runs `atrium storage run` which registers its
   encrypted blob volume with the coordinator.
 - Client default local UI port is `127.0.0.1:7360` so server+client can share

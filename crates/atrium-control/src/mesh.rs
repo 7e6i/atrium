@@ -502,6 +502,51 @@ pub async fn mesh_bootstrap_handler(
     Ok(json_response(result, StatusCode::OK, None))
 }
 
+fn server_join_info_from_status(status: &Value) -> Value {
+    let store = &status["store"];
+    let leader_id = store["leader"]["node_id"].as_str().unwrap_or("");
+    let mut voters = Vec::new();
+    for node in store["nodes"].as_array().cloned().unwrap_or_default() {
+        if node["suffrage"].as_str().unwrap_or("") != "voter" {
+            continue;
+        }
+        let addr = node["addr"].as_str().unwrap_or("").trim();
+        if addr.is_empty() {
+            continue;
+        }
+        let id = node["id"].as_str().unwrap_or("");
+        voters.push(json!({
+            "id": id,
+            "addr": addr,
+            "leader": !leader_id.is_empty() && id == leader_id,
+        }));
+    }
+    let rqlite_join = voters
+        .iter()
+        .find(|v| v["leader"].as_bool() == Some(true))
+        .or_else(|| voters.first())
+        .and_then(|v| v["addr"].as_str())
+        .unwrap_or("")
+        .to_string();
+    json!({
+        "rqlite_join": rqlite_join,
+        "leader": leader_id,
+        "voters": voters,
+    })
+}
+
+fn server_join_info(state: &AppState) -> Value {
+    match state.db.cluster_status() {
+        Ok(status) => server_join_info_from_status(&status),
+        Err(err) => json!({
+            "rqlite_join": "",
+            "leader": "",
+            "voters": [],
+            "error": err.to_string(),
+        }),
+    }
+}
+
 pub async fn mesh_join_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -513,10 +558,12 @@ pub async fn mesh_join_handler(
     if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
         return Err(ApiError::forbidden("Invalid mesh join token"));
     }
+    let server_join = server_join_info(&state);
     Ok(Json(json!({
         "ok": true,
         "mesh": public_mesh_config(&config),
         "auth": {"mode": auth_mode(), "providers": auth_providers()},
+        "server_join": server_join,
     })))
 }
 
@@ -883,5 +930,29 @@ pub fn register_control_node(state: &AppState) {
         eprintln!("warning: register control node in mesh_nodes: {e}");
     } else {
         println!("Registered mesh node '{id}' at {control_url}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_join_info_prefers_leader_and_includes_only_voters() {
+        let status = json!({
+            "store": {
+                "leader": {"node_id": "node-b", "addr": "100.64.0.11:4002"},
+                "nodes": [
+                    {"id": "node-a", "addr": "100.64.0.10:4002", "suffrage": "voter"},
+                    {"id": "node-b", "addr": "100.64.0.11:4002", "suffrage": "voter"},
+                    {"id": "node-c", "addr": "100.64.0.12:4002", "suffrage": "non-voter"},
+                ],
+            }
+        });
+        let info = server_join_info_from_status(&status);
+        assert_eq!(info["rqlite_join"], "100.64.0.11:4002");
+        assert_eq!(info["leader"], "node-b");
+        assert_eq!(info["voters"].as_array().unwrap().len(), 2);
+        assert_eq!(info["voters"][1]["leader"], true);
     }
 }

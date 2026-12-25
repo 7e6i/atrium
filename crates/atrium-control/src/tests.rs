@@ -399,6 +399,13 @@ async fn mesh_bootstrap_join_and_token_rotation() {
     assert_eq!(code, StatusCode::OK, "{joined}");
     assert_eq!(joined["mesh"]["name"], "family");
     assert!(joined["mesh"].get("join_token").is_none());
+    assert!(
+        joined["server_join"]["rqlite_join"]
+            .as_str()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false),
+        "server_join should include a rqlite join target: {joined}"
+    );
 
     let (code, _) = http
         .put(

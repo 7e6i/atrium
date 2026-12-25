@@ -23,20 +23,20 @@ it into the binary, and tags the release.
 ## First node (no repo checkout)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh -s -- --owner alice
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+sudo ~/.local/bin/atrium setup --preset server
 ```
 
-`install.sh` is the only entry point. With no `--mesh-url` it installs `atrium`
-+ `rqlited` into `~/.local/bin`, starts rqlite, the control plane, the
-coordinator and storage (systemd --user units, or background processes as
-fallback), and prints the URL to open for **Create a new mesh** setup. Use
-`--mesh-url http://<mesh>:8080 --owner <account> --token <join-token> --location
-<place>` to join an existing mesh; add `--entry-port 80` on the node the mesh
-domain points at. Set
-`ATRIUM_CONTROL_URL` (and a join token) to join an existing mesh instead;
-`ATRIUM_UPGRADE=1` upgrades the binary only. `--first-node` is still accepted to
-force first-node setup from a repo checkout.
+`install.sh` only stages the binary into `~/.local/bin` and then runs
+`sudo atrium setup`. Choose the Server preset for the first server; setup
+writes component configs and installs system services, and the first account
+created through a client claims the mesh. To join an existing mesh as an
+additional server, use the command from the Server tab's **Add server** dialog:
 
+```bash
+sudo ~/.local/bin/atrium setup --preset server \
+  --mesh-url http://<mesh-host>:7361 --join-token <join-token>
+```
 
 ## Install the latest Linux build (no repo checkout)
 
@@ -44,16 +44,12 @@ force first-node setup from a repo checkout.
 # Install the binary only (latest linux-x86_64 release asset from GitHub)
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh \
   | ATRIUM_SKIP_SETUP=1 sh
-
-# Or join a mesh in one line (installs + joins + registers the device):
-curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh \
-  | ATRIUM_CONTROL_URL=http://<control-node-on-mesh> ATRIUM_JOIN_TOKEN=amj_... sh
 ```
 
 The installer downloads `atrium-linux-x86_64` from the `latest` GitHub
-release, falling back to a source build on other platforms. Joining a mesh is
-done by passing `ATRIUM_CONTROL_URL` and `ATRIUM_JOIN_TOKEN` to that same
-script.
+release, falling back to a source build on other platforms, then runs
+`sudo atrium setup`. On macOS use the same `install.sh`; on Windows use
+`install.ps1` and an elevated `atrium.exe setup`.
 
 ## Upgrade to the latest release
 

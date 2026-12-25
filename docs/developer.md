@@ -75,17 +75,15 @@ ATRIUM_APP_DIR=/tmp/atrium-app ATRIUM_APP_HOST=127.0.0.1 ATRIUM_APP_PORT=7360 \
 # or from local-app: ATRIUM_APP_PORT=7360 ./run.sh
 ```
 
-Register a local device against that control plane and start the device service:
+Configure a local client component against that control plane and start the
+client service:
 
 ```bash
-./target/debug/atrium --config /tmp/node.json register \
-  -y --control http://127.0.0.1:7360 \
-  --coordinator http://127.0.0.1:7362 --location loc-1 \
-  --storage-dir /tmp/atrium-data --advertise-url http://127.0.0.1:7363
-./target/debug/atrium --config /tmp/node.json run --listen 127.0.0.1:7361
+sudo ./target/debug/atrium components enable client \
+  --server http://127.0.0.1:7361 --volume /tmp/atrium-sync
 ```
 
-The local UI is at <http://127.0.0.1:7361>. Add a personal volume (e.g.
+The local UI is at <http://127.0.0.1:7360>. Add a personal volume (e.g.
 `/tmp/atrium-sync`) and observe the watcher upload unignored files to the
 three nodes.
 
@@ -95,9 +93,11 @@ three nodes.
    (7362) and control plane (80/7361) on the tailnet, e.g. with
    `tailscale serve --bg --https=443 http://127.0.0.1:7361` and
    `tailscale serve --bg --tcp=7362 tcp://127.0.0.1:7362`.
-2. On each node machine, install with `./install.sh --mesh-url http://<mesh>:8080
-   --owner <account> --token <join-token> --location <place>` (unique location
-   per machine, e.g. `home-apartment`, `brother-house`, `cousin-house`).
+2. On each additional server machine, install the binary and join with
+   `sudo ~/.local/bin/atrium setup --preset server --mesh-url http://<mesh>:7361
+   --join-token <join-token> --location <place>` (unique location per machine,
+   e.g. `home-apartment`, `brother-house`, `cousin-house`). Use the **Add
+   server** dialog in the Server tab to copy the filled-in command.
 3. Verify `curl -s http://<coordinator>:7362/api/status` reports three online
    nodes and three distinct locations.
 4. Test failure domains by stopping one node (or putting two nodes behind the
@@ -137,15 +137,16 @@ three nodes.
 
 ## 5.5 Services / headless install
 
-- **Linux:** `install.sh` installs `atrium` + `rqlited` into `~/.local/bin`
-  (or `$ATRIUM_BIN_DIR`), writes `~/.config/atrium/node.json` (or
-  `$ATRIUM_NODE_CONFIG`), then installs system-wide systemd units
-  `/etc/systemd/system/atrium.service` and `atrium-rqlited.service` via
-  `sudo` (the units run as the installing user, `User=...`). They start at
-  boot without a login session.
-  Additional nodes join rqlited with `-raft-non-voter` by default; the first
+- **Linux:** `install.sh` stages `atrium` into `~/.local/bin` (or
+  `$ATRIUM_BIN_DIR`), then `sudo atrium setup` configures the selected
+  components and installs system-wide systemd units under
+  `/etc/systemd/system` (the units run as the installing user, `User=...`).
+  They start at boot without a login session. Additional servers join rqlited
+  with `-raft-non-voter` by default via
+  `atrium setup --preset server --mesh-url ... --join-token ...`; the first
   node is the voting member. Manage with
-  `sudo systemctl status atrium.service` / `sudo journalctl -u atrium.service -f`.
+  `sudo systemctl status atrium-server.service` /
+  `sudo journalctl -u atrium-server.service -f`.
 - **Windows:** run `install.ps1` as Administrator. It downloads `atrium.exe`
   and `rqlited.exe` from GitHub (override the binary with `-BinaryUrl` /
   `ATRIUM_BINARY_URL`; the rqlite version with `ATRIUM_RQLITE_VERSION`), joins

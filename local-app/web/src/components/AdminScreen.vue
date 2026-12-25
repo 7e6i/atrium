@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
+import CodeBlock from './CodeBlock.vue'
 
 const props = defineProps({
   user: { type: String, required: true },
@@ -24,6 +25,7 @@ const rqliteError = ref('')
 const rqliteBusy = ref('')
 const edgeNodes = ref<any[]>([])
 const edgeBusy = ref('')
+const addServerOpen = ref(false)
 const ingress = reactive({
   mode: 'none',
   hostname: '',
@@ -130,6 +132,24 @@ function formatExpiry(ts: number): string {
   if (!ts) return 'unknown'
   return new Date(ts * 1000).toLocaleString()
 }
+
+const installScriptUrl = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.sh'
+const installScriptUrlWindows = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1'
+const localOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
+const addServerMeshUrl = computed(() => (mesh.value?.control_url || localOrigin).trim().replace(/\/+$/, ''))
+const addServerJoinToken = computed(() => mesh.value?.join_token || '<join-token>')
+const addServerInstallCommand = `curl -fsSL ${installScriptUrl} | ATRIUM_SKIP_SETUP=1 sh`
+const addServerCommand = computed(
+  () =>
+    `sudo ~/.local/bin/atrium setup --preset server \\\n` +
+    `  --mesh-url ${addServerMeshUrl.value} --join-token ${addServerJoinToken.value}`,
+)
+const addServerInstallWindows = `$env:ATRIUM_SKIP_SETUP="1"; irm ${installScriptUrlWindows} | iex`
+const addServerCommandWindows = computed(
+  () =>
+    `& "$env:LOCALAPPDATA\\atrium\\bin\\atrium.exe" setup --preset server ` +
+    `--mesh-url ${addServerMeshUrl.value} --join-token ${addServerJoinToken.value}`,
+)
 
 function roleName(role: string): string {
   return role === 'admin' ? 'Admin' : 'User'
@@ -285,6 +305,14 @@ onMounted(() => {
         <h2 class="card-title">Server</h2>
         <p class="card-desc">Mesh settings, ingress configuration, user accounts and invites.</p>
       </div>
+      <button
+        class="btn btn-primary"
+        type="button"
+        :disabled="!mesh || !mesh.join_token"
+        @click="addServerOpen = true"
+      >
+        + Add server
+      </button>
     </div>
 
     <section class="card">
@@ -459,6 +487,48 @@ onMounted(() => {
         </div>
       </div>
     </section>
+
+    <div v-if="addServerOpen" class="modal-backdrop" @click.self="addServerOpen = false">
+      <div class="modal">
+        <div class="modal-head">
+          <h2 class="card-title">Add server</h2>
+          <button class="btn" type="button" @click="addServerOpen = false">Close</button>
+        </div>
+        <div class="modal-body">
+          <p class="card-desc">
+            On the new server machine (joined to your tailnet), install the Atrium binary, then run
+            setup with the mesh URL and join token filled in below. The new server joins the rqlite
+            cluster as a non-voting replica, receives the existing mesh metadata, and serves the same
+            control plane and coordinator.
+          </p>
+          <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Linux / macOS</h3>
+          <p class="hint" style="margin: 0 0 6px">1. Install the binary:</p>
+          <CodeBlock :code="addServerInstallCommand" />
+          <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server:</p>
+          <CodeBlock :code="addServerCommand" />
+          <h3 class="card-title" style="font-size: 13px; margin: 16px 0 6px">Windows</h3>
+          <p class="hint" style="margin: 0 0 6px">1. Install the binary (PowerShell):</p>
+          <CodeBlock :code="addServerInstallWindows" />
+          <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server (elevated PowerShell):</p>
+          <CodeBlock :code="addServerCommandWindows" />
+          <p class="hint" style="margin-top: 12px">
+            Mesh: <code>{{ addServerMeshUrl }}</code> · join token:
+            <code>{{ addServerJoinToken }}</code>
+          </p>
+          <p class="hint">
+            Once the server is online, promote it from a non-voting rqlite replica to a voting member
+            under <strong>RQLite metadata</strong> if you want it to count toward the metadata quorum.
+            Keep the voter count at an odd number (1, 3, 5).
+          </p>
+        </div>
+        <div class="modal-foot">
+          <span></span>
+          <div class="modal-actions">
+            <button class="btn" type="button" @click="addServerOpen = false">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <section class="card">
       <div class="card-head">
