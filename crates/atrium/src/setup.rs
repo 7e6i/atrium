@@ -1145,7 +1145,7 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
             args.push(data.to_string_lossy().to_string());
             ("net.atrium.rqlited", args, data, 4001, 4002)
         } else {
-            (String::new(), Vec::new(), PathBuf::new(), 0, 0)
+            ("", Vec::new(), PathBuf::new(), 0, 0)
         };
         if sel.server {
             write_launchd_daemon(&rq_label, &rqlited, &rq_args, &[], user, home)?;
