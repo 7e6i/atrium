@@ -311,12 +311,12 @@ pub async fn sync_all(state: &Arc<ClientApiState>) -> Vec<sync::VolumeSyncStatus
 }
 
 async fn cmd_run(path: Option<PathBuf>, listen: Option<String>) -> Result<()> {
-    let (_, config, core) = load_core(path)?;
+    let (config_path, config, core) = load_core(path)?;
     let listen = listen.unwrap_or_else(|| config.listen.clone());
     let addr: SocketAddr = listen
         .parse()
         .with_context(|| format!("invalid listen address '{listen}'"))?;
-    let state = Arc::new(ClientApiState::new(core));
+    let state = Arc::new(ClientApiState::new(core).with_config_path(config_path));
     let heartbeat_state = state.clone();
     let heartbeat_config = config.clone();
     atrium_server::component_heartbeat::spawn_component_heartbeat(

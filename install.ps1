@@ -396,7 +396,7 @@ if ($selServer) {
   if (Test-Path $ConfigPath) {
     $serverArgs += @("--config", $ConfigPath)
   } else {
-    $serverArgs += @("--bootstrap", "--owner", $Owner, "--location", $Location, "--id", $env:COMPUTERNAME)
+    $serverArgs += @("--bootstrap", "--location", $Location, "--id", $env:COMPUTERNAME)
   }
   & $Exe @serverArgs
   if ($LASTEXITCODE -ne 0) { throw "atrium components enable server failed ($LASTEXITCODE)" }
@@ -409,7 +409,7 @@ if ($selServerDev) {
   if (Test-Path $NodeDevConfigPath) {
     $serverDevArgs += @("--config", $NodeDevConfigPath)
   } else {
-    $serverDevArgs += @("--bootstrap", "--owner", $Owner, "--location", $Location, "--id", "$($env:COMPUTERNAME)-dev")
+    $serverDevArgs += @("--bootstrap", "--location", $Location, "--id", "$($env:COMPUTERNAME)-dev")
   }
   & $DevExe @serverDevArgs
   if ($LASTEXITCODE -ne 0) { throw "atrium components enable server-dev failed ($LASTEXITCODE)" }
@@ -425,7 +425,7 @@ $clientServer = if ($hasControl) { $ControlUrl } elseif ($selServer) { "http://1
 if ($selClient) {
   New-Item -ItemType Directory -Force -Path $SyncDir | Out-Null
   $clientArgs = @("components", "enable", "client", "--server", $clientServer,
-    "--owner", $Owner, "--volume", $SyncDir, "--listen", "127.0.0.1:7360")
+    "--volume", $SyncDir, "--listen", "127.0.0.1:7360")
   if ($coordUrl) { $clientArgs += @("--coordinator", $coordUrl) }
   & $Exe @clientArgs
   if ($LASTEXITCODE -ne 0) { throw "atrium components enable client failed ($LASTEXITCODE)" }
@@ -437,7 +437,7 @@ if ($selClientDev) {
   New-Item -ItemType Directory -Force -Path $syncDirDev | Out-Null
   $clientDevServer = if ($hasControl) { $ControlUrl } elseif ($selServerDev) { "http://127.0.0.1:7461" } else { "http://127.0.0.1:7461" }
   $clientDevArgs = @("components", "enable", "client-dev", "--server", $clientDevServer,
-    "--owner", $Owner, "--volume", $syncDirDev, "--listen", "127.0.0.1:7460")
+    "--volume", $syncDirDev, "--listen", "127.0.0.1:7460")
   $coordDev = if ($Coordinator) { $Coordinator.TrimEnd("/") } elseif ($selServerDev) { "http://127.0.0.1:7462" } elseif ($hasControl) { $ControlUrl } else { "" }
   if ($coordDev) { $clientDevArgs += @("--coordinator", $coordDev) }
   & $DevExe @clientDevArgs

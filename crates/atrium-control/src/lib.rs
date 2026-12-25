@@ -7,6 +7,7 @@ pub mod nodes;
 pub mod edge;
 pub mod error;
 pub mod geocode;
+pub mod invites;
 pub mod keys;
 pub mod map;
 pub mod mesh;
@@ -158,7 +159,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/auth/me", get(auth::auth_me_handler))
         .route("/api/auth/setup", post(auth::auth_setup_handler))
         .route("/api/auth/login", post(auth::auth_login_handler))
+        .route("/api/auth/register", post(invites::register_handler))
         .route("/api/auth/logout", post(auth::auth_logout_handler))
+        .route(
+            "/api/invites",
+            get(invites::list_invites_handler).post(invites::create_invite_handler),
+        )
+        .route("/api/invites/:token", delete(invites::revoke_invite_handler))
         .route("/api/auth/oidc/login", get(oidc::oidc_login_handler))
         .route("/api/auth/oidc/callback", get(oidc::oidc_callback_handler))
         .route("/api/setup/status", get(mesh::setup_status_handler))

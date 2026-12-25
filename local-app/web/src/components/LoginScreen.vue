@@ -13,11 +13,10 @@ const emit = defineEmits(['authenticated'])
 const username = ref('')
 const password = ref('')
 const confirm = ref('')
+const inviteCode = ref('')
 const error = ref('')
 const busy = ref(false)
-const setupChoice = ref('create')
-const controlOrigin =
-  typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
+const loginMode = ref<'signin' | 'register'>('signin')
 
 const meshForm = reactive({
   mesh_name: 'atrium',
@@ -40,6 +39,19 @@ const localEnabled = computed(() => {
 const publicMode = computed(() =>
   ['public-dns', 'cloudflare-tunnel'].includes(meshForm.network_mode),
 )
+const title = computed(() => {
+  if (isSetup.value) return 'Create the first administrator account'
+  return loginMode.value === 'register' ? 'Create an account' : 'Sign in'
+})
+const subtitle = computed(() => {
+  if (isSetup.value) {
+    return 'No accounts exist on this mesh yet. Create the first administrator account; you can add users and invite codes later from the Server tab.'
+  }
+  if (loginMode.value === 'register') {
+    return 'Enter an invite code from a mesh administrator to create your account.'
+  }
+  return 'Sign in to manage nodes, volumes, and storage pool contributions.'
+})
 
 function startOidc() {
   window.location.href = '/api/auth/oidc/login'
@@ -51,7 +63,32 @@ async function submitLogin() {
   try {
     const result = await api.login({ username: username.value, password: password.value })
     emit('authenticated', result)
-  } catch (err) {
+  } catch (err: any) {
+    error.value = err.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function submitRegister() {
+  error.value = ''
+  if (password.value.length < 8) {
+    error.value = 'Password must be at least 8 characters.'
+    return
+  }
+  if (password.value !== confirm.value) {
+    error.value = 'Passwords do not match.'
+    return
+  }
+  busy.value = true
+  try {
+    const result = await api.register({
+      username: username.value.trim(),
+      password: password.value,
+      invite_code: inviteCode.value.trim(),
+    })
+    emit('authenticated', result)
+  } catch (err: any) {
     error.value = err.message
   } finally {
     busy.value = false
@@ -82,12 +119,12 @@ async function submitCreateMesh() {
     const result = await api.bootstrapMesh(payload)
     if (result.authenticated) {
       emit('authenticated', result)
-    } else if (result.providers?.find((p) => p.id === 'oidc')?.enabled) {
+    } else if (result.providers?.find((p: any) => p.id === 'oidc')?.enabled) {
       startOidc()
     } else {
       emit('authenticated', result)
     }
-  } catch (err) {
+  } catch (err: any) {
     error.value = err.message
   } finally {
     busy.value = false
@@ -110,41 +147,14 @@ async function submitCreateMesh() {
             <path d="M12 11v5m0 0-2-2m2 2 2-2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
-        <h1 class="auth-title">{{ isSetup ? 'Set up your Atrium mesh' : 'Sign in' }}</h1>
-        <p class="auth-sub">
-          {{
-            isSetup
-              ? 'Create a new mesh and become its administrator, or join a mesh that already exists.'
-              : 'Sign in to manage nodes, volumes, and storage pool contributions.'
-          }}
-        </p>
+        <h1 class="auth-title">{{ title }}</h1>
+        <p class="auth-sub">{{ subtitle }}</p>
       </div>
 
       <div v-if="error" class="banner bad">{{ error }}</div>
 
       <template v-if="isSetup">
-        <div class="setup-choices">
-          <button
-            type="button"
-            class="setup-choice"
-            :class="{ active: setupChoice === 'create' }"
-            @click="setupChoice = 'create'"
-          >
-            <strong>Create a new mesh</strong>
-            <span>You become the mesh administrator.</span>
-          </button>
-          <button
-            type="button"
-            class="setup-choice"
-            :class="{ active: setupChoice === 'join' }"
-            @click="setupChoice = 'join'"
-          >
-            <strong>Join an existing mesh</strong>
-            <span>Use a join token from an administrator.</span>
-          </button>
-        </div>
-
-        <form v-if="setupChoice === 'create'" @submit.prevent="submitCreateMesh">
+        <form @submit.prevent="submitCreateMesh">
           <div class="field">
             <label for="mesh-name">Mesh name</label>
             <input id="mesh-name" v-model.trim="meshForm.mesh_name" type="text" required />
@@ -213,59 +223,118 @@ async function submitCreateMesh() {
             </div>
           </details>
           <button class="btn btn-primary btn-block" type="submit" :disabled="busy">
-            {{ busy ? 'Please wait…' : 'Create mesh' }}
+            {{ busy ? 'Please wait…' : 'Create administrator account' }}
+          </button>
+        </form>
+      </template>
+
+      <template v-else>
+        <div v-if="localEnabled" class="setup-choices">
+          <button
+            type="button"
+            class="setup-choice"
+            :class="{ active: loginMode === 'signin' }"
+            @click="loginMode = 'signin'"
+          >
+            <strong>Sign in</strong>
+            <span>Use an existing mesh account.</span>
+          </button>
+          <button
+            type="button"
+            class="setup-choice"
+            :class="{ active: loginMode === 'register' }"
+            @click="loginMode = 'register'"
+          >
+            <strong>Create account</strong>
+            <span>Use an invite code from an administrator.</span>
+          </button>
+        </div>
+
+        <form v-if="loginMode === 'signin'" @submit.prevent="submitLogin">
+          <div v-if="localEnabled">
+            <div class="field">
+              <label for="username">Username</label>
+              <input
+                id="username"
+                v-model.trim="username"
+                type="text"
+                autocomplete="username"
+                placeholder="e.g. test-user"
+                required
+                autofocus
+              />
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <input
+                id="password"
+                v-model="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="Your password"
+                required
+              />
+            </div>
+            <button class="btn btn-primary btn-block" type="submit" :disabled="busy">
+              {{ busy ? 'Please wait…' : 'Sign in' }}
+            </button>
+          </div>
+          <button v-if="oidc" type="button" class="btn btn-block" :class="{ 'btn-primary': !localEnabled }" @click="startOidc">
+            Sign in with {{ oidc.label || 'SSO' }}
           </button>
         </form>
 
-        <div v-else class="join-instructions">
-          <p>
-            On the machine you want to add, run the installer:
-          </p>
-          <pre>curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh -s -- \
-  --mesh-url {{ controlOrigin }} --owner &lt;account&gt; --token amj_... --location &lt;place&gt;</pre>
-          <p>
-            Ask this mesh's administrator for the join token. Once joined, the node registers
-            here and appears on the Nodes screen after you sign in.
-          </p>
-          <button type="button" class="btn btn-block" @click="setupChoice = 'create'">
-            Back to creating a mesh
-          </button>
-        </div>
-      </template>
-
-      <form v-else @submit.prevent="submitLogin">
-        <div v-if="localEnabled">
+        <form v-else @submit.prevent="submitRegister">
           <div class="field">
-            <label for="username">Username</label>
+            <label for="invite-code">Invite code</label>
             <input
-              id="username"
-              v-model.trim="username"
+              id="invite-code"
+              v-model.trim="inviteCode"
               type="text"
-              autocomplete="username"
-              placeholder="e.g. test-user"
+              autocomplete="off"
+              placeholder="ami_..."
               required
               autofocus
             />
+            <span class="hint">Ask a mesh administrator for an invite code from the Server tab.</span>
           </div>
           <div class="field">
-            <label for="password">Password</label>
+            <label for="register-username">Username</label>
             <input
-              id="password"
+              id="register-username"
+              v-model.trim="username"
+              type="text"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="register-password">Password</label>
+            <input
+              id="register-password"
               v-model="password"
               type="password"
-              autocomplete="current-password"
-              placeholder="Your password"
+              autocomplete="new-password"
+              minlength="8"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="register-confirm">Confirm password</label>
+            <input
+              id="register-confirm"
+              v-model="confirm"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
               required
             />
           </div>
           <button class="btn btn-primary btn-block" type="submit" :disabled="busy">
-            {{ busy ? 'Please wait…' : 'Sign in' }}
+            {{ busy ? 'Please wait…' : 'Create account' }}
           </button>
-        </div>
-        <button v-if="oidc" type="button" class="btn btn-block" :class="{ 'btn-primary': !localEnabled }" @click="startOidc">
-          Sign in with {{ oidc.label || 'SSO' }}
-        </button>
-      </form>
+        </form>
+      </template>
     </div>
   </div>
 </template>

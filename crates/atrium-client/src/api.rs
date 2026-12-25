@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -21,6 +21,8 @@ pub struct ClientApiState {
     pub sync_lock: Arc<tokio::sync::Mutex<()>>,
     pub last_prune_ms: Arc<Mutex<u64>>,
     pub http: reqwest::Client,
+    /// Local config path for the onboarding wizard (absent for Android/embedded use).
+    pub config_path: Option<PathBuf>,
 }
 
 impl ClientApiState {
@@ -37,7 +39,13 @@ impl ClientApiState {
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             last_prune_ms: Arc::new(Mutex::new(0)),
             http,
+            config_path: None,
         }
+    }
+
+    pub fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 }
 
@@ -327,6 +335,59 @@ async fn client_snapshot_file(
 async fn client_backup(State(state): State<Arc<ClientApiState>>) -> Json<Value> {
     let volumes = crate::sync_all(&state).await;
     Json(json!({"ok": true, "volumes": volumes}))
+}
+
+fn valid_owner_name(raw: &str) -> bool {
+    let value = raw.trim();
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Local onboarding: bind this client instance to the authenticated mesh
+/// account username, persist the config, and exit so the service supervisor
+/// restarts it with the new owner (and therefore the owner-scoped sync key).
+async fn client_configure(
+    State(state): State<Arc<ClientApiState>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let owner = body["owner"].as_str().unwrap_or("").trim().to_string();
+    if !valid_owner_name(&owner) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Username must be 1-64 characters: letters, numbers, '.', '_' or '-'.",
+        ));
+    }
+    let Some(path) = state.config_path.clone() else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "Local client onboarding is not available on this connection.",
+        ));
+    };
+    let mut cfg = state.core.config.clone();
+    if cfg.owner.trim() == owner {
+        return Ok(Json(json!({
+            "ok": true,
+            "owner": owner,
+            "restarting": false,
+        })));
+    }
+    cfg.owner = owner.clone();
+    cfg.save(&path)
+        .map_err(|err| {
+            ApiError::internal(anyhow::anyhow!("save client config: {err:#}"))
+        })?;
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        std::process::exit(0);
+    });
+    Ok(Json(json!({
+        "ok": true,
+        "owner": owner,
+        "restarting": true,
+    })))
 }
 
 async fn client_components(State(state): State<Arc<ClientApiState>>) -> Json<Value> {
@@ -630,6 +691,7 @@ pub fn router(state: Arc<ClientApiState>) -> Router {
         )
         .route("/api/client/backup", post(client_backup))
         .route("/api/client/components", get(client_components))
+        .route("/api/client/configure", post(client_configure))
         .route("/api/keys", get(client_keys))
         .route("/api/keys/node-key", get(client_node_key))
         .route("/api/repos", get(compat_repos))
@@ -655,6 +717,9 @@ pub fn router(state: Arc<ClientApiState>) -> Router {
 /// Run one sync pass over all configured volumes. Used by the background loop
 /// and `POST /api/client/backup`.
 pub async fn sync_all(state: &Arc<ClientApiState>) -> Vec<VolumeSyncStatus> {
+    if state.core.config.owner.trim().is_empty() {
+        return Vec::new();
+    }
     let _guard = state.sync_lock.lock().await;
     let core = state.core.clone();
     let previous = state

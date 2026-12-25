@@ -2090,3 +2090,72 @@ async fn component_heartbeats_registry_visibility_and_commands() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn invites_allow_client_account_onboarding() {
+    let server = spawn_control("http://127.0.0.1:1").await;
+    let mut admin = Http::new(&server.base);
+    setup_admin(&mut admin, "alice", "password123").await;
+    let (_, status) = admin.get("/api/setup/status").await;
+    assert_eq!(status["needs_setup"], false);
+    assert_eq!(status["accounts_exist"], true);
+
+    // Only admins can mint invites.
+    let (code, _) = admin
+        .post("/api/invites", json!({"role": "member"}))
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let (_, listed) = admin.get("/api/invites").await;
+    let token = listed["invites"][0]["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("ami_"));
+
+    // Public onboarding with an invite creates a session and consumes the code.
+    let mut invitee = Http::new(&server.base);
+    let (code, body) = invitee
+        .post(
+            "/api/auth/register",
+            json!({
+                "username": "bob",
+                "password": "password123",
+                "invite_code": token,
+            }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["authenticated"], true);
+    assert_eq!(body["username"], "bob");
+    assert_eq!(body["role"], "member");
+
+    let (code, _) = Http::new(&server.base)
+        .post(
+            "/api/auth/register",
+            json!({
+                "username": "carol",
+                "password": "password123",
+                "invite_code": token,
+            }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    let (code, _) = invitee
+        .post("/api/invites", json!({"role": "admin"}))
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    // Revoking an invite prevents registration with it.
+    let (code, created) = admin
+        .post("/api/invites", json!({"role": "member"}))
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let token = created["invite"]["token"].as_str().unwrap().to_string();
+    let (code, _) = admin.delete(&format!("/api/invites/{token}")).await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, _) = Http::new(&server.base)
+        .post(
+            "/api/auth/register",
+            json!({"username": "carol", "password": "password123", "invite_code": token}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+}

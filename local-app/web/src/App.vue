@@ -69,6 +69,19 @@ function onAuthenticated(result: any) {
   auth.value = result
   view.value = 'main'
   activeTab.value = defaultTab()
+  // A local client starts unconfigured; bind it to the authenticated account
+  // so the service restarts into owner-scoped sync. Remote/server UIs ignore 404.
+  const username = String(result?.username || '').trim()
+  if (username) {
+    api
+      .clientConfigure({ owner: username })
+      .then((res: any) => {
+        if (res?.restarting) {
+          window.setTimeout(() => window.location.reload(), 2200)
+        }
+      })
+      .catch(() => {})
+  }
 }
 
 type RouteTarget = 'atrium' | 'mesh' | 'map' | 'admin' | 'components' | 'preferences' | 'login'
@@ -78,6 +91,7 @@ const ROUTES: Record<string, RouteTarget> = {
   '/mesh': 'mesh',
   '/map': 'map',
   '/admin': 'admin',
+  '/server': 'admin',
   '/components': 'components',
   '/preferences': 'preferences',
   '/login': 'login',

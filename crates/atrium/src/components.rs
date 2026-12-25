@@ -745,7 +745,9 @@ fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
         let owner = opts
             .owner
             .or_else(|| existing.as_ref().map(|c| c.owner.clone()))
-            .context("--owner is required to configure the client")?;
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let volumes = if opts.volumes.is_empty() {
             existing
                 .as_ref()

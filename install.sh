@@ -472,7 +472,7 @@ if [ "$server" -eq 1 ]; then
   if [ -f "$CONFIG_PATH" ] && [ -z "$MESH_URL" ]; then
     set -- "$@" --config "$CONFIG_PATH"
   else
-    set -- "$@" --bootstrap --owner "$OWNER" --location "$LOCATION" --id "$NODE_ID"
+    set -- "$@" --bootstrap --location "$LOCATION" --id "$NODE_ID"
   fi
   if [ -n "$EDGE_BIND" ]; then
     set -- "$@" --edge-bind "$EDGE_BIND"
@@ -485,7 +485,7 @@ if [ "$server_dev" -eq 1 ]; then
   if [ -f "$CONFIG_DEV_PATH" ]; then
     set -- "$@" --config "$CONFIG_DEV_PATH"
   else
-    set -- "$@" --bootstrap --owner "$OWNER" --location "$LOCATION" --id "${NODE_ID}-dev"
+    set -- "$@" --bootstrap --location "$LOCATION" --id "${NODE_ID}-dev"
   fi
   "$DEV_BIN" components enable server-dev "$@" || die "failed to enable server-dev component"
 fi
@@ -497,9 +497,14 @@ if [ "$client" -eq 1 ]; then
     if [ -z "$SYNC_DIR" ]; then
       SYNC_DIR="$HOME/Atrium"
     fi
+    if [ -z "$MESH_URL" ] && [ "$HAVE_TTY" -eq 1 ]; then
+      printf '\n\tConfigure client\n\tServer URL [http://127.0.0.1:7361]: ' >/dev/tty
+      read -r answer </dev/tty || answer=""
+      [ -n "$answer" ] && MESH_URL="$answer"
+    fi
     mkdir -p "$SYNC_DIR"
     CLIENT_SERVER_URL="${MESH_URL:-http://127.0.0.1:7361}"
-    set -- enable client --server "$CLIENT_SERVER_URL" --owner "$OWNER" --volume "$SYNC_DIR" --listen 127.0.0.1:7360
+    set -- enable client --server "$CLIENT_SERVER_URL" --volume "$SYNC_DIR" --listen 127.0.0.1:7360
     if [ -n "$MESH_URL" ]; then
       set -- "$@" --coordinator "$MESH_URL"
     elif [ "$server" -eq 1 ]; then
@@ -533,7 +538,7 @@ if [ "$client_dev" -eq 1 ]; then
   else
     DEV_CLIENT_SERVER="http://127.0.0.1:7461"
   fi
-  "$DEV_BIN" components enable client-dev --server "$DEV_CLIENT_SERVER" --owner "$OWNER" \
+  "$DEV_BIN" components enable client-dev --server "$DEV_CLIENT_SERVER" \
     --coordinator "$DEV_COORD" --volume "$DEV_SYNC_DIR" --listen 127.0.0.1:7460 || die "failed to enable client-dev component"
 fi
 

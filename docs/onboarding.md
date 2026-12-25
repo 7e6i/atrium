@@ -1,0 +1,84 @@
+# Onboarding
+
+Atrium uses a **client-first onboarding** flow. The server installation is
+infrastructure only: it starts the control plane, coordinator, rqlite and
+storage but does not ask for a personal owner. The first person who completes
+onboarding through a client becomes the mesh administrator and claims any
+unowned (`default`) server node.
+
+## 1. Install the server
+
+On the always-on machine, run the installer and choose the **Server** preset
+(or answer the component prompts so Server and Storage are yes, Client/GUI are
+no):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+```
+
+No `--owner` is needed for a server install. When the components finish
+starting, the admin UI is reachable at `http://<server-host>:7361`.
+
+You can also be explicit:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh -s -- \
+  --preset server
+```
+
+## 2. Install the client and GUI
+
+On the laptop/desktop, run the installer and choose the **Client** preset.
+When it asks for the server URL, enter the server’s control-plane address
+(for example `http://server.tailnet.ts.net:7361`).
+
+The installer configures the client with that server URL and starts the local
+client UI/GUI. It does **not** need an owner name yet; the first sign-in or
+account setup binds the client to the mesh account.
+
+## 3. First run: create the administrator account
+
+Open the client UI (`http://127.0.0.1:7360`) or the GUI launcher. The client
+asks the server whether any accounts exist.
+
+If there are **no accounts**, it shows the first-run form:
+
+- creates the mesh/administrator account,
+- becomes the signed-in user,
+- claims the server’s `default`-owned node for that account,
+- binds the local client to that account (the client restarts once to begin
+  syncing with the account’s key).
+
+## 4. Joining an existing mesh
+
+Once at least one account exists, a new client sees:
+
+- **Sign in** for an existing account.
+- **Create account** with an **invite code** from an administrator.
+
+Administrators create invite codes in the GUI **Server** tab (choose User or
+Admin, then **Create invite**). Invite codes are single-use, expire
+automatically, and can be revoked. A public registration endpoint without an
+invite is intentionally not available.
+
+New users get their own client key and encrypted backup identity; creating an
+account does not give access to anyone else’s data key.
+
+## 5. Server tab and visibility
+
+- **Everyone signed in** can see the mesh’s nodes and storage volumes on the
+  Mesh page. Other owners’ nodes are shown with redacted hostnames/paths and
+  no edit controls.
+- **Node owners** can edit their own node settings, volumes/capacities, and
+  restart/upgrade their own components.
+- **Administrators** get the **Server** tab in the GUI: users, invite codes,
+  mesh/ingress settings, join token, rqlite membership, edge resolver and
+  mesh-wide node/component overview. Administrators can also see and manage
+  all nodes (including other owners’ nodes) for operation/recovery, but still
+  cannot decrypt another owner’s files because keys stay on clients.
+
+## Related docs
+
+- [components.md](components.md) — component roles and presets
+- [config.md](config.md) — config files, defaults, ports, capacity/usage
+- [zero-trust.md](zero-trust.md) — key ownership and zero-trust boundaries

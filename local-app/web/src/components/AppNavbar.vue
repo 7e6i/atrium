@@ -92,7 +92,7 @@ onUnmounted(() => document.removeEventListener('click', closeOnOutside))
             type="button"
             @click="go('admin')"
           >
-            Admin
+            Server
           </button>
         </nav>
       </div>

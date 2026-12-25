@@ -305,8 +305,10 @@ pub async fn setup_status_handler(
     headers: HeaderMap,
 ) -> Json<Value> {
     let config = public_mesh_config(&load_mesh_config(&state, &headers));
+    let needs_setup = !setup_complete(&state);
     Json(json!({
-        "needs_setup": !setup_complete(&state),
+        "needs_setup": needs_setup,
+        "accounts_exist": !needs_setup,
         "mesh": config,
         "auth_mode": auth_mode(),
         "providers": auth_providers(),
@@ -444,6 +446,7 @@ pub async fn mesh_bootstrap_handler(
     let _ = set_setting_json(&state.db, "mesh_join_token", &mesh["join_token"]);
     set_setting_json(&state.db, "mesh_bootstrapped", &Value::Bool(true))
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    crate::nodes::claim_default_owner(&state, &username);
     let mut result = json!({
         "ok": true,
         "mesh": public_mesh_config(&mesh),
@@ -451,7 +454,11 @@ pub async fn mesh_bootstrap_handler(
         "warnings": mesh_warnings(&mesh),
     });
     if provider == "local" {
-        let login_key = crate::keys::ensure_local_key(&state, &username, password)?;
+        let login_key = if !state.zero_trust {
+            Some(crate::keys::ensure_local_key(&state, &username, password)?)
+        } else {
+            None
+        };
         let token = create_session(&state, &username);
         let user = get_user(&state, &username).ok_or_else(|| ApiError::internal("user missing"))?;
         let mut auth = auth_payload(&state, &headers, &user);
@@ -465,20 +472,22 @@ pub async fn mesh_bootstrap_handler(
             StatusCode::OK,
             Some(&crate::auth::session_cookie(&token)),
         );
-        crate::keys::remember_and_cookie(
-            &state,
-            &headers,
-            &token,
-            &username,
-            &login_key.key,
-            &mut response,
-        );
-        crate::keys::sync_key_to_owner_nodes(
-            &state,
-            &username,
-            &login_key.key_id,
-            &login_key.key,
-        );
+        if let Some(login_key) = login_key {
+            crate::keys::remember_and_cookie(
+                &state,
+                &headers,
+                &token,
+                &username,
+                &login_key.key,
+                &mut response,
+            );
+            crate::keys::sync_key_to_owner_nodes(
+                &state,
+                &username,
+                &login_key.key_id,
+                &login_key.key,
+            );
+        }
         return Ok(response);
     }
     let unauth = crate::auth::unauthenticated_payload(&state, &headers);

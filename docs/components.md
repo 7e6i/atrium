@@ -45,7 +45,8 @@ Local file sync and the local web UI.
 - Owns this device's data key and performs all encryption/decryption locally.
 - Syncs configured local folders into the owner's encrypted backup on the mesh.
 - Serves the local UI and file API on `127.0.0.1:7360` (`http://127.0.0.1:7360`).
-- Needs a server/control-plane URL and an owner name matching a mesh account.
+- Needs a server/control-plane URL. On first sign-in/setup the local client is
+  bound to the authenticated account and restarts with owner-scoped sync.
 - Configuration: `~/.config/atrium/client.json` and `client-key.json`.
 - Service: `atrium-client.service` (Linux user unit) or its launchd/Windows
   equivalent.
@@ -145,6 +146,10 @@ atrium components restart
 Re-running `install.sh` preserves the existing component selection in
 `components.json`; pass `--components ...` to change it explicitly or move the
 file to see the interactive prompts again.
+
+Server installs do not require an owner. The first client onboarding flow
+creates the administrator account and claims the server node. See
+[onboarding.md](onboarding.md).
 
 Running components report health, version, channel and volume status to the
 control plane. The GUI **Components** tab lists them and lets administrators

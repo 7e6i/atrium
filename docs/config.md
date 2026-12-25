@@ -38,7 +38,7 @@ change them.
 
 | Setting | Default |
 |---|---|
-| Owner | `default` if not passed; pass `--owner <mesh-account>` to match your mesh admin username |
+| Owner | Client owner is bound during first-run onboarding; server installs start unowned (`default`) and are claimed by the first administrator |
 | Location | `default` (an arbitrary failure-domain label such as `home`) |
 | Client sync folder | `~/Atrium` (dev: `~/Atrium-dev`) |
 | Storage volume | `~/atrium-data` (dev: `~/atrium-data-dev`) |
@@ -112,14 +112,15 @@ atrium components status
 
 # Reconfigure a component (existing values are preserved unless flags change)
 atrium components enable storage --volume /srv/atrium=500G
-atrium components enable client --server http://server.example.com:7361 --owner alice
+atrium components enable client --server http://server.example.com:7361
 atrium components restart
 ```
 
 The API and GUI expose the same storage capacities, owner allowances,
-locations and volume paths. On first server install, the mesh administrator
-account is created in the server web UI, not by a config file; after that the
-owner name on clients should match the mesh account.
+locations and volume paths. On first install, the administrator account is
+created through the **client onboarding flow** (or the server web UI fallback),
+not by a config file; clients bind their owner automatically during sign-in or
+account setup. See [onboarding.md](onboarding.md).
 
 ## Keys and security
 

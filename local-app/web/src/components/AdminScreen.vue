@@ -9,6 +9,9 @@ const emit = defineEmits(['logout'])
 
 const users = ref<string[]>([])
 const userRoles = ref<Record<string, string>>({})
+const invites = ref<any[]>([])
+const inviteRole = ref('member')
+const inviteBusy = ref(false)
 const mesh = ref<any>(null)
 const meshStatus = ref<any>(null)
 const loading = ref(true)
@@ -52,6 +55,12 @@ async function refresh(silent = true) {
     const userResult = await api.users()
     users.value = userResult.users || []
     userRoles.value = userResult.roles || {}
+    try {
+      const inviteResult = await api.invites()
+      invites.value = inviteResult.invites || []
+    } catch {
+      // invites are optional on older control planes
+    }
     const meshResult = await api.mesh()
     mesh.value = meshResult.mesh || null
     const ing = mesh.value?.ingress || {}
@@ -86,6 +95,43 @@ async function refresh(silent = true) {
   } finally {
     loading.value = false
   }
+}
+
+async function createInvite() {
+  error.value = ''
+  notice.value = ''
+  inviteBusy.value = true
+  try {
+    const result = await api.createInvite({ role: inviteRole.value })
+    const inv = result.invite
+    if (inv) {
+      invites.value = [...invites.value, inv]
+      notice.value = `Created ${inv.role} invite: ${inv.token}`
+    }
+    await refresh()
+  } catch (err: any) {
+    error.value = err.message
+  } finally {
+    inviteBusy.value = false
+  }
+}
+
+async function revokeInvite(token: string) {
+  if (!window.confirm('Revoke this invite code?')) return
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.deleteInvite(token)
+    invites.value = invites.value.filter((inv) => inv.token !== token)
+    notice.value = 'Invite revoked.'
+  } catch (err: any) {
+    error.value = err.message
+  }
+}
+
+function formatExpiry(ts: number): string {
+  if (!ts) return 'unknown'
+  return new Date(ts * 1000).toLocaleString()
 }
 
 function openAddUser() {
@@ -283,8 +329,8 @@ onMounted(() => {
 
     <div class="volumes-head">
       <div>
-        <h2 class="card-title">Admin</h2>
-        <p class="card-desc">Mesh settings, ingress configuration and pool user accounts.</p>
+        <h2 class="card-title">Server</h2>
+        <p class="card-desc">Mesh settings, ingress configuration, user accounts and invites.</p>
       </div>
     </div>
 
@@ -319,6 +365,43 @@ onMounted(() => {
             @click="removeUser(u)"
           >
             Remove
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Invites</h2>
+          <p class="card-desc">
+            Invite codes let new users create their own account from the client onboarding screen.
+            Each code can be used once and expires automatically.
+          </p>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center">
+          <select v-model="inviteRole" class="role-select" aria-label="Invite role" :disabled="inviteBusy">
+            <option value="member">User</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button class="btn btn-primary" type="button" :disabled="inviteBusy" @click="createInvite">
+            {{ inviteBusy ? 'Creating…' : '+ Create invite' }}
+          </button>
+        </div>
+      </div>
+      <div v-if="invites.length === 0" class="empty-state">No active invites.</div>
+      <div v-else class="user-list">
+        <div v-for="inv in invites" :key="inv.token" class="user-row">
+          <div class="user-name">
+            {{ inv.role === 'admin' ? 'Admin invite' : 'User invite' }}
+            <span class="pill">expires {{ formatExpiry(inv.expires_at) }}</span>
+          </div>
+          <span class="hint">
+            <code>{{ inv.token }}</code>
+            <span v-if="inv.created_by"> · created by {{ inv.created_by }}</span>
+          </span>
+          <button class="btn btn-danger btn-xs" type="button" @click="revokeInvite(inv.token)">
+            Revoke
           </button>
         </div>
       </div>

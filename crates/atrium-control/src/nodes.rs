@@ -612,7 +612,7 @@ fn require_node_owner(state: &AppState, headers: &HeaderMap, node_id: &str) -> A
         .get(node_id)
         .ok_or_else(|| ApiError::not_found("Node not found."))?;
     let owner = node["desired"]["owner"].as_str().unwrap_or("default");
-    if user.username != owner {
+    if user.role != "admin" && user.username != owner {
         return Err(ApiError::forbidden("You can only manage your own nodes."));
     }
     Ok(())
@@ -1166,7 +1166,7 @@ pub fn list_node_views_for_user(
             .as_str()
             .unwrap_or("default")
             .to_string();
-        if owner == user.username {
+        if user.role == "admin" || owner == user.username {
             items.push((real_id.clone(), node_view(node)));
         } else {
             hidden_id += 1;
@@ -1512,7 +1512,7 @@ pub async fn delete_node(
         return Err(ApiError::not_found("Node not found."));
     };
     let owner = node["desired"]["owner"].as_str().unwrap_or("default");
-    if owner != user.username {
+    if user.role != "admin" && owner != user.username {
         return Err(ApiError::forbidden("You can only remove your own nodes."));
     }
     nodes.remove(&node_id);

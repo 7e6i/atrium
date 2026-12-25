@@ -49,9 +49,9 @@ remove components later:
 
 ```bash
 atrium components status
-atrium components enable client --server http://<mesh> --owner <name> --volume ~/Atrium
+atrium components enable client --server http://<mesh> --volume ~/Atrium
 atrium components enable storage --coordinator http://<mesh> --volume /srv/atrium=500G
-atrium components enable server --bootstrap --owner <admin>
+atrium components enable server --bootstrap
 atrium components disable client
 ```
 
@@ -226,6 +226,7 @@ they are on `PATH`; CI installs both pinned versions.
 
 ## Documentation
 
+- [`docs/onboarding.md`](docs/onboarding.md) — client-first setup, admin invites, Server tab permissions
 - [`docs/components.md`](docs/components.md) — component roles and layouts
 - [`docs/config.md`](docs/config.md) — config files, defaults, ports, capacity/usage
 - [`docs/snapshots.md`](docs/snapshots.md) — repositories, snapshots, retention

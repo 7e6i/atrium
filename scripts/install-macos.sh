@@ -246,7 +246,7 @@ if [ "$server" -eq 1 ] || [ "$server_dev" -eq 1 ]; then
 fi
 if [ "$server" -eq 1 ]; then
   args=(components enable server --listen 0.0.0.0:7361 --coord-listen 0.0.0.0:7362 --edge-bind 0.0.0.0:80)
-  if [ -f "$SERVER_CONFIG" ]; then args+=(--config "$SERVER_CONFIG"); else args+=(--bootstrap --owner "$OWNER" --location "$LOCATION"); fi
+  if [ -f "$SERVER_CONFIG" ]; then args+=(--config "$SERVER_CONFIG"); else args+=(--bootstrap --location "$LOCATION"); fi
   "$BIN" "${args[@]}"
   ADV="$(tailscale ip -4 2>/dev/null | head -1 || true)"; [ -n "$ADV" ] || ADV="$(hostname)"
   RQDIR="$HOME/.local/share/atrium/rqlite"; mkdir -p "$RQDIR"
@@ -261,7 +261,7 @@ elif [ -f "$CONFIG_DIR/components.json" ]; then
 fi
 if [ "$server_dev" -eq 1 ]; then
   args=(components enable server-dev --listen 0.0.0.0:7461 --coord-listen 0.0.0.0:7462 --edge-bind 127.0.0.1:8080)
-  if [ -f "$DEV_SERVER_CONFIG" ]; then args+=(--config "$DEV_SERVER_CONFIG"); else args+=(--bootstrap --owner "$OWNER" --location "$LOCATION" --id "$(hostname | cut -d. -f1)-dev"); fi
+  if [ -f "$DEV_SERVER_CONFIG" ]; then args+=(--config "$DEV_SERVER_CONFIG"); else args+=(--bootstrap --location "$LOCATION" --id "$(hostname | cut -d. -f1)-dev"); fi
   "$DEV_BIN" "${args[@]}"
   ADV="$(tailscale ip -4 2>/dev/null | head -1 || true)"; [ -n "$ADV" ] || ADV="$(hostname)"
   RQDIR="$HOME/.local/share/atrium/rqlite-dev"; mkdir -p "$RQDIR"
@@ -276,7 +276,7 @@ fi
 if [ "$client" -eq 1 ]; then
   mkdir -p "$SYNC_DIR"
   CSERVER="${MESH_URL:-http://127.0.0.1:7361}"
-  args=(components enable client --server "$CSERVER" --owner "$OWNER" --volume "$SYNC_DIR" --listen 127.0.0.1:7360)
+  args=(components enable client --server "$CSERVER" --volume "$SYNC_DIR" --listen 127.0.0.1:7360)
   [ -n "$MESH_URL" ] && args+=(--coordinator "$MESH_URL")
   "$BIN" "${args[@]}"
   write_daemon net.atrium.client client "$BIN" client --config "$CONFIG_DIR/client.json" run
@@ -287,7 +287,7 @@ fi
 if [ "$client_dev" -eq 1 ]; then
   mkdir -p "$HOME/Atrium-dev"
   CSERVER="${MESH_URL:-http://127.0.0.1:7461}"
-  args=(components enable client-dev --server "$CSERVER" --owner "$OWNER" --volume "$HOME/Atrium-dev" --listen 127.0.0.1:7460)
+  args=(components enable client-dev --server "$CSERVER" --volume "$HOME/Atrium-dev" --listen 127.0.0.1:7460)
   if [ "$server_dev" -eq 1 ] || [ -n "$MESH_URL" ]; then args+=(--coordinator "${MESH_URL:-http://127.0.0.1:7462}"); fi
   "$DEV_BIN" "${args[@]}"
   write_daemon net.atrium.client-dev client-dev "$DEV_BIN" client --config "$CONFIG_DIR/client-dev.json" run

@@ -98,7 +98,9 @@ export function uploadRepoTreeFile(
 export const api = {
   me: () => request('/api/auth/me'),
   login: (body: unknown) => post('/api/auth/login', body),
+  register: (body: unknown) => post('/api/auth/register', body),
   logout: () => post('/api/auth/logout'),
+  clientConfigure: (body: unknown) => post('/api/client/configure', body),
   bootstrapMesh: (body: unknown) => post('/api/mesh/bootstrap', body),
   meshStatus: () => request('/api/mesh/status'),
   mesh: () => request('/api/mesh'),
@@ -155,6 +157,10 @@ export const api = {
   deleteNode: (id: string) =>
     request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   users: () => request('/api/users'),
+  invites: () => request('/api/invites'),
+  createInvite: (body: unknown) => post('/api/invites', body),
+  deleteInvite: (token: string) =>
+    request(`/api/invites/${encodeURIComponent(token)}`, { method: 'DELETE' }),
   createUser: (body: unknown) => post('/api/users', body),
   updateUserRole: (username: string, role: string) =>
     request(`/api/users/${encodeURIComponent(username)}`, {
