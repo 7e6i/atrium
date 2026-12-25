@@ -1,0 +1,25 @@
+[package]
+name = "atrium"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+atrium-client = { path = "../atrium-client" }
+atrium-node = { path = "../atrium-node" }
+atrium-control = { path = "../atrium-control" }
+atrium-coord = { path = "../atrium-coord" }
+atrium-core = { path = "../atrium-core" }
+atrium-storage = { path = "../atrium-storage" }
+atrium-rqlite = { path = "../atrium-rqlite" }
+atrium-server = { path = "../atrium-server" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ureq.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"

@@ -1,0 +1,38 @@
+name: Promote Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to promote to stable latest (e.g. v2026.12.25.16)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Promote tagged build to stable latest
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG#v}"
+          TAG="v${TAG}"
+          NOTES="$(gh release view "$TAG" --json body -q .body)"
+          VERSION="$(printf '%s\n' "$NOTES" | sed -n 's/^version: *//p' | head -1)"
+          if [ -z "$VERSION" ]; then VERSION="${TAG#v}"; fi
+          STABLE_NOTES="$(printf '%s\n' "$NOTES" | sed 's/^channel: dev$/channel: stable/')"
+          if ! printf '%s\n' "$STABLE_NOTES" | grep -q '^channel:'; then
+            STABLE_NOTES="$(printf 'channel: stable\n%s' "$STABLE_NOTES")"
+          fi
+          # Assets are already generic; promotion only marks this exact tag as
+          # the latest stable release (GitHub releases/latest points here).
+          gh release edit "$TAG" --title "$VERSION" --notes "$STABLE_NOTES" --prerelease=false --latest
+          echo "Promoted $TAG to stable latest (assets unchanged)."

@@ -1,0 +1,22 @@
+[package]
+name = "atrium-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+futures-util = "0.3"
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
+
+[dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
+tempfile = "3"
+ureq.workspace = true

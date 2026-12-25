@@ -1,0 +1,7 @@
+target
+.git
+.gitignore
+data
+local-app/web/node_modules
+local-app/web/dist
+*.log

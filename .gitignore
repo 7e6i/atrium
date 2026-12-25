@@ -1,0 +1,9 @@
+/target
+/data
+*.log
+__pycache__/
+*.pyc
+local-app/.venv/
+local-app/web/node_modules/
+
+/examples/

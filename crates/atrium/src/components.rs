@@ -1,0 +1,1744 @@
+//! Component registry and per-component installer for the zero-trust roles.
+//!
+//! Atrium ships one binary; the installer and `atrium components` enable,
+//! configure and supervise independent components:
+//! - `client`  local key/crypto/sync/UI (`atrium client run`)
+//! - `storage` encrypted blob server (`atrium storage run`)
+//! - `server`  control plane + coordinator + rqlite (advanced/admin-gated)
+
+use anyhow::{bail, Context, Result};
+use atrium_client::config::{
+    default_device_id, default_ignores, expand_tilde, ClientConfig, VolumeConfig,
+};
+use atrium_client::key;
+use atrium_storage::NodeConfig as StorageNodeConfig;
+use clap::{Parser, Subcommand};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::ffi::OsString;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Components {
+    #[serde(default)]
+    pub client: bool,
+    #[serde(default)]
+    pub storage: bool,
+    #[serde(default)]
+    pub server: bool,
+    #[serde(default, rename = "client-dev")]
+    pub client_dev: bool,
+    #[serde(default, rename = "storage-dev")]
+    pub storage_dev: bool,
+    #[serde(default, rename = "server-dev")]
+    pub server_dev: bool,
+    #[serde(default)]
+    pub gui: bool,
+}
+
+pub const COMPONENT_NAMES: [&str; 7] = [
+    "client", "storage", "server", "gui", "client-dev", "storage-dev", "server-dev",
+];
+
+pub fn split_component_name(name: &str) -> (&str, bool) {
+    match name.strip_suffix("-dev") {
+        Some(base) => (base, true),
+        None => (name, false),
+    }
+}
+
+pub fn component_enabled(c: &Components, name: &str) -> bool {
+    match name {
+        "client" => c.client,
+        "storage" => c.storage,
+        "server" => c.server,
+        "client-dev" => c.client_dev,
+        "storage-dev" => c.storage_dev,
+        "server-dev" => c.server_dev,
+        "gui" => c.gui,
+        _ => false,
+    }
+}
+
+pub fn set_component_enabled(c: &mut Components, name: &str, value: bool) -> Result<()> {
+    match name {
+        "client" => c.client = value,
+        "storage" => c.storage = value,
+        "server" => c.server = value,
+        "client-dev" => c.client_dev = value,
+        "storage-dev" => c.storage_dev = value,
+        "server-dev" => c.server_dev = value,
+        "gui" => c.gui = value,
+        other => bail!("unknown component '{other}' (expected one of: {})", COMPONENT_NAMES.join(", ")),
+    }
+    Ok(())
+}
+
+pub fn is_dev_component(name: &str) -> bool {
+    name.ends_with("-dev")
+}
+
+pub fn registry_path() -> PathBuf {
+    if let Ok(path) = std::env::var("ATRIUM_COMPONENTS_FILE") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(pd) = std::env::var("ProgramData") {
+        if !pd.trim().is_empty() {
+            return PathBuf::from(pd).join("atrium").join("components.json");
+        }
+    }
+    home_dir().join(".config").join("atrium").join("components.json")
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "atrium".to_string())
+}
+
+fn load_components() -> Components {
+    std::fs::read_to_string(registry_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Components>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_components(c: &Components) -> Result<()> {
+    let path = registry_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(c)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn env_path(var: &str) -> Option<PathBuf> {
+    std::env::var(var)
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn client_config_path_for(dev: bool) -> PathBuf {
+    if dev {
+        if let Some(p) = env_path("ATRIUM_CLIENT_DEV_CONFIG") {
+            return p;
+        }
+        return home_dir().join(".config").join("atrium").join("client-dev.json");
+    }
+    env_path("ATRIUM_CLIENT_CONFIG")
+        .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("client.json"))
+}
+
+pub fn client_key_path_for(dev: bool) -> PathBuf {
+    if dev {
+        if let Some(p) = env_path("ATRIUM_CLIENT_DEV_KEY_FILE") {
+            return p;
+        }
+        return home_dir().join(".config").join("atrium").join("client-dev-key.json");
+    }
+    env_path("ATRIUM_CLIENT_KEY_FILE")
+        .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("client-key.json"))
+}
+
+fn storage_config_path_for(dev: bool) -> PathBuf {
+    if dev {
+        return env_path("ATRIUM_STORAGE_DEV_CONFIG")
+            .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("storage-dev.json"));
+    }
+    env_path("ATRIUM_STORAGE_CONFIG")
+        .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("storage.json"))
+}
+
+fn server_config_path_for(dev: bool) -> PathBuf {
+    if dev {
+        return env_path("ATRIUM_NODE_DEV_CONFIG")
+            .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("node-dev.json"));
+    }
+    env_path("ATRIUM_NODE_CONFIG")
+        .unwrap_or_else(|| home_dir().join(".config").join("atrium").join("node.json"))
+}
+
+#[derive(Parser, Debug)]
+struct ComponentsCli {
+    #[command(subcommand)]
+    cmd: ComponentsCmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum ComponentsCmd {
+    /// Show enabled/disabled components and their config paths.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print enabled component names, comma-separated.
+    Current,
+    /// Enable and configure a component.
+    Enable {
+        component: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    /// Stop and disable a component (keeps its config/data).
+    Disable { component: String },
+    /// Restart one or all enabled component services.
+    Restart { component: Option<String> },
+}
+
+#[derive(Parser, Debug)]
+struct ClientOpts {
+    #[arg(long)]
+    server: Option<String>,
+    #[arg(long)]
+    owner: Option<String>,
+    #[arg(long)]
+    coordinator: Option<String>,
+    #[arg(long = "volume")]
+    volumes: Vec<String>,
+    #[arg(long)]
+    device_id: Option<String>,
+    #[arg(long)]
+    listen: Option<String>,
+    #[arg(long)]
+    import_key: Option<PathBuf>,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Parser, Debug)]
+struct StorageOpts {
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long)]
+    bind: Option<String>,
+    /// Storage volume as PATH=BYTES (suffix K/M/G/T accepted), repeatable.
+    #[arg(long = "volume")]
+    volumes: Vec<String>,
+    #[arg(long)]
+    coordinator: Option<String>,
+    /// Control-plane URL for component heartbeats (defaults to the coordinator
+    /// host's control port, or the coordinator URL itself when it is an edge).
+    #[arg(long)]
+    control: Option<String>,
+    #[arg(long)]
+    owner: Option<String>,
+    #[arg(long)]
+    advertise_url: Option<String>,
+    #[arg(long)]
+    location: Option<String>,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Parser, Debug)]
+struct ServerOpts {
+    #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
+    bootstrap: bool,
+    #[arg(long)]
+    owner: Option<String>,
+    #[arg(long)]
+    location: Option<String>,
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long)]
+    listen: Option<String>,
+    #[arg(long)]
+    coord_listen: Option<String>,
+    #[arg(long)]
+    edge_bind: Option<String>,
+    /// Join an existing rqlite cluster as a non-voting member (HOST:4002).
+    #[arg(long)]
+    rqlite_join: Option<String>,
+    /// Advertised address for rqlite (defaults to the Tailscale IPv4 or hostname).
+    #[arg(long)]
+    rqlite_adv: Option<String>,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct VolumeEntry {
+    path: String,
+    #[serde(default)]
+    quota_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StorageConfig {
+    id: String,
+    bind: String,
+    #[serde(default)]
+    volumes: Vec<VolumeEntry>,
+    coordinator_url: String,
+    /// Control plane used for component heartbeats. Older configs may omit it;
+    /// the storage daemon then derives it from `coordinator_url`.
+    #[serde(default)]
+    control_url: String,
+    /// Mesh owner this storage belongs to (used to scope the Components tab).
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    advertise_url: String,
+    #[serde(default = "default_location")]
+    location: String,
+}
+
+fn derive_control_url(coordinator_url: &str) -> String {
+    let trimmed = coordinator_url.trim().trim_end_matches('/');
+    if let Some(base) = trimmed.strip_suffix(":7362") {
+        return format!("{base}:7361");
+    }
+    if let Some(base) = trimmed.strip_suffix(":7462") {
+        return format!("{base}:7461");
+    }
+    // Edge / reverse-proxy meshes expose control and coordinator routes on
+    // the same URL.
+    trimmed.to_string()
+}
+
+fn default_location() -> String {
+    "default".to_string()
+}
+
+fn parse_component<T: Parser>(name: &str, args: Vec<OsString>) -> Result<T> {
+    let mut argv = vec![OsString::from(format!("atrium-components-{name}"))];
+    argv.extend(args);
+    T::try_parse_from(argv).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+fn systemd_no_service() -> bool {
+    matches!(
+        std::env::var("ATRIUM_COMPONENTS_NO_SERVICE")
+            .unwrap_or_default()
+            .as_str(),
+        "1" | "true" | "yes"
+    )
+}
+
+fn systemd_available() -> bool {
+    cfg!(target_os = "linux")
+        && !systemd_no_service()
+        && Path::new("/run/systemd/system").is_dir()
+        && Command::new("systemctl")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+}
+
+fn is_root() -> bool {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim() == "0")
+        .unwrap_or(false)
+}
+
+fn run_root(program: &str, args: &[&str]) -> Result<()> {
+    let status = if is_root() {
+        Command::new(program).args(args).status()
+    } else {
+        Command::new("sudo").arg(program).args(args).status()
+    }
+    .with_context(|| format!("run {program} (sudo is required for system services)"))?;
+    if !status.success() {
+        bail!("{program} {} failed with {status}", args.join(" "));
+    }
+    Ok(())
+}
+
+fn user_unit_path(name: &str) -> PathBuf {
+    home_dir()
+        .join(".config")
+        .join("systemd")
+        .join("user")
+        .join(format!("{name}.service"))
+}
+
+fn system_unit_path(name: &str) -> PathBuf {
+    PathBuf::from(format!("/etc/systemd/system/{name}.service"))
+}
+
+fn user_systemd_available() -> bool {
+    cfg!(target_os = "linux")
+        && !systemd_no_service()
+        && Command::new("systemctl")
+            .args(["--user", "show-environment"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+}
+
+fn sudo_nopass() -> bool {
+    !is_root()
+        && Command::new("sudo")
+            .args(["-n", "true"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+}
+
+fn sanitize_user_unit(content: &str) -> String {
+    let mut out = String::new();
+    for line in content.lines() {
+        if line.starts_with("User=") || line.starts_with("Group=") {
+            continue;
+        }
+        if line.trim() == "WantedBy=multi-user.target" {
+            out.push_str("WantedBy=default.target\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn run_user_systemctl(args: &[&str]) -> Result<()> {
+    let status = Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .status()
+        .context("run systemctl --user")?;
+    if !status.success() {
+        bail!("systemctl --user {} failed with {status}", args.join(" "));
+    }
+    Ok(())
+}
+
+/// Install/update a component unit. Existing user units stay user units;
+/// otherwise system units are used when root/sudo/system preference is
+/// available, falling back to user units in an ordinary user session.
+fn install_system_unit(name: &str, content: &str) -> Result<bool> {
+    if !cfg!(target_os = "linux") || systemd_no_service() {
+        return Ok(false);
+    }
+    let user_path = user_unit_path(name);
+    let sys_path = system_unit_path(name);
+    let prefer_system = matches!(
+        std::env::var("ATRIUM_SYSTEM_UNITS")
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    ) || is_root()
+        || sudo_nopass();
+    let manage_user = user_path.is_file()
+        || (!prefer_system && !sys_path.is_file() && user_systemd_available());
+    if manage_user {
+        if !user_systemd_available() {
+            if systemd_available() {
+                bail!("systemd user manager is unavailable for {}", user_path.display());
+            }
+            return Ok(false);
+        }
+        if let Some(parent) = user_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = user_path.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&tmp, sanitize_user_unit(content))?;
+        std::fs::rename(&tmp, &user_path)?;
+        run_user_systemctl(&["daemon-reload"])?;
+        let unit = format!("{name}.service");
+        run_user_systemctl(&["enable", &unit])?;
+        run_user_systemctl(&["restart", &unit])?;
+        return Ok(true);
+    }
+    if !systemd_available() {
+        return Ok(false);
+    }
+    let tmp = std::env::temp_dir().join(format!("atrium-{name}.service.{}", std::process::id()));
+    std::fs::write(&tmp, content)?;
+    let target = sys_path.to_string_lossy().to_string();
+    let tmp_s = tmp.to_string_lossy().to_string();
+    let res = run_root("install", &["-m", "0644", &tmp_s, &target]);
+    let _ = std::fs::remove_file(&tmp);
+    res?;
+    run_root("systemctl", &["daemon-reload"])?;
+    let unit = format!("{name}.service");
+    run_root("systemctl", &["enable", &unit])?;
+    run_root("systemctl", &["restart", &unit])?;
+    Ok(true)
+}
+
+fn disable_system_unit(name: &str, remove: bool) -> Result<bool> {
+    if !cfg!(target_os = "linux") || systemd_no_service() {
+        return Ok(false);
+    }
+    let unit = format!("{name}.service");
+    let user_path = user_unit_path(name);
+    let sys_path = system_unit_path(name);
+    if user_path.is_file() {
+        let _ = Command::new("systemctl")
+            .args(["--user", "disable", "--now", &unit])
+            .status();
+        if remove {
+            let _ = std::fs::remove_file(&user_path);
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
+        }
+        return Ok(true);
+    }
+    if !systemd_available() {
+        return Ok(false);
+    }
+    let _ = run_root("systemctl", &["disable", "--now", &unit]);
+    if remove && sys_path.is_file() {
+        let _ = run_root("rm", &["-f", &sys_path.to_string_lossy()]);
+        let _ = run_root("systemctl", &["daemon-reload"]);
+    }
+    Ok(true)
+}
+
+fn restart_system_unit(name: &str) -> Result<bool> {
+    if !cfg!(target_os = "linux") || systemd_no_service() {
+        return Ok(false);
+    }
+    let unit = format!("{name}.service");
+    if user_unit_path(name).is_file() {
+        run_user_systemctl(&["restart", &unit])?;
+        return Ok(true);
+    }
+    if !systemd_available() {
+        return Ok(false);
+    }
+    run_root("systemctl", &["restart", &unit])?;
+    Ok(true)
+}
+
+fn unit_header(description: &str) -> String {
+    format!(
+        "[Unit]\nDescription={description}\nAfter=network-online.target\nWants=network-online.target\n\n"
+    )
+}
+
+fn unit_service(user: &str, home: &str, bin_dir: &str, exec_start: &str, env: &[String], restart_sec: u32) -> String {
+    let mut out = String::new();
+    out.push_str("[Service]\nType=simple\n");
+    out.push_str(&format!("User={user}\n"));
+    out.push_str(&format!("WorkingDirectory={home}\n"));
+    out.push_str(&format!("Environment=\"HOME={home}\"\n"));
+    out.push_str(&format!(
+        "Environment=\"PATH={bin_dir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n"
+    ));
+    for line in env {
+        out.push_str(&format!("Environment={line}\n"));
+    }
+    out.push_str(&format!("ExecStart={exec_start}\n"));
+    out.push_str(&format!("Restart=always\nRestartSec={restart_sec}\n\n[Install]\nWantedBy=multi-user.target\n"));
+    out
+}
+
+fn current_user_home() -> (String, String) {
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "root".to_string());
+    (user, home_dir().to_string_lossy().to_string())
+}
+
+fn component_binary_name(dev: bool) -> &'static str {
+    if cfg!(windows) {
+        if dev { "atrium-dev.exe" } else { "atrium.exe" }
+    } else if dev {
+        "atrium-dev"
+    } else {
+        "atrium"
+    }
+}
+
+/// Resolve the executable a component service should run. Production
+/// components use the stable `atrium` binary; `*-dev` components use the
+/// separately installed `atrium-dev` binary when present.
+fn component_exe(dev: bool) -> Result<String> {
+    if dev {
+        if let Ok(path) = std::env::var("ATRIUM_DEV_BIN") {
+            if !path.trim().is_empty() && Path::new(path.trim()).is_file() {
+                return Ok(path.trim().to_string());
+            }
+        }
+        let candidate = home_dir().join(".local").join("bin").join(component_binary_name(true));
+        if candidate.is_file() {
+            return Ok(candidate.to_string_lossy().to_string());
+        }
+        let current = exe_path()?;
+        let name = Path::new(&current)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if name.starts_with("atrium-dev") {
+            return Ok(current);
+        }
+        bail!(
+            "atrium-dev binary not found at {}; install the dev channel binary (or set ATRIUM_DEV_BIN / run atrium-dev components enable ...)",
+            candidate.display()
+        );
+    }
+    if let Ok(path) = std::env::var("ATRIUM_PROD_BIN") {
+        if !path.trim().is_empty() && Path::new(path.trim()).is_file() {
+            return Ok(path.trim().to_string());
+        }
+    }
+    let candidate = home_dir().join(".local").join("bin").join(component_binary_name(false));
+    if candidate.is_file() {
+        return Ok(candidate.to_string_lossy().to_string());
+    }
+    exe_path()
+}
+
+fn exe_path() -> Result<String> {
+    let exe = std::env::current_exe().context("resolve atrium executable")?;
+    Ok(exe.to_string_lossy().to_string())
+}
+
+fn parse_size(raw: &str) -> Result<u64> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        bail!("empty size");
+    }
+    let (num, mult) = match raw.chars().last().unwrap().to_ascii_lowercase() {
+        'k' => (&raw[..raw.len() - 1], 1024u64),
+        'm' => (&raw[..raw.len() - 1], 1024 * 1024),
+        'g' => (&raw[..raw.len() - 1], 1024 * 1024 * 1024),
+        't' => (&raw[..raw.len() - 1], 1024u64.pow(4)),
+        _ => (raw, 1u64),
+    };
+    let value: f64 = num
+        .trim()
+        .parse()
+        .with_context(|| format!("invalid size '{raw}'"))?;
+    if value < 0.0 {
+        bail!("size must be positive");
+    }
+    Ok((value * mult as f64) as u64)
+}
+
+fn parse_volume_entry(spec: &str) -> Result<VolumeEntry> {
+    let Some((path, quota)) = spec.rsplit_once('=') else {
+        bail!("storage volume must be PATH=BYTES (for example /srv/atrium=500G), got '{spec}'");
+    };
+    let path = expand_tilde(path.trim()).to_string_lossy().to_string();
+    if path.is_empty() {
+        bail!("storage volume path is empty");
+    }
+    let quota_bytes = Some(parse_size(quota)?);
+    Ok(VolumeEntry { path, quota_bytes })
+}
+
+fn tailscale_ipv4() -> Option<String> {
+    let out = Command::new("tailscale").args(["ip", "-4"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout)
+        .ok()?
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(target_os = "linux")]
+fn install_gui_launcher(dev: bool) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let suffix = if dev { "-dev" } else { "" };
+    let app_name = if dev { "Atrium Dev" } else { "Atrium" };
+    let port = if dev { 7460 } else { 7360 };
+    let service = format!("atrium-client{suffix}.service");
+    let bin_dir = home_dir().join(".local").join("bin");
+    let apps_dir = home_dir().join(".local").join("share").join("applications");
+    let icon_dir = home_dir().join(".local").join("share").join("icons").join("hicolor").join("180x180").join("apps");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&apps_dir)?;
+    std::fs::create_dir_all(&icon_dir)?;
+    let launcher = bin_dir.join(format!("atrium-ui{suffix}"));
+    let gui_exec = if dev {
+        String::new()
+    } else {
+        "if [ -x \"$HOME/.local/bin/atrium-gui\" ]; then\n  exec \"$HOME/.local/bin/atrium-gui\"\nfi\n".to_string()
+    };
+    let script = format!(
+        "#!/bin/sh\nsystemctl --user start {service} >/dev/null 2>&1 || true\nfor i in $(seq 1 40); do\n  curl -sf --max-time 1 http://127.0.0.1:{port}/api/client/health >/dev/null 2>&1 && break\n  sleep 0.25\ndone\n{gui_exec}exec xdg-open http://127.0.0.1:{port}/\n"
+    );
+    std::fs::write(&launcher, script)?;
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
+    let icon = icon_dir.join(format!("atrium{suffix}.png"));
+    if let Some(bytes) = atrium_server::assets::read_static(Path::new(""), "apple-touch-icon.png") {
+        std::fs::write(&icon, bytes)?;
+    }
+    let desktop_name = if dev { "atrium-dev.desktop" } else { "atrium.desktop" };
+    let desktop = format!(
+        "[Desktop Entry]\nType=Application\nName={app_name}\nComment=Atrium private cloud storage\nExec={}\nIcon={}\nTerminal=false\nCategories=Network;FileTransfer;Utility;\nStartupNotify=true\n",
+        launcher.display(),
+        icon.display()
+    );
+    std::fs::write(apps_dir.join(desktop_name), desktop)?;
+    let _ = Command::new("update-desktop-database").arg(&apps_dir).output();
+    let _ = Command::new("gtk-update-icon-cache")
+        .args(["-f", "-t"])
+        .arg(home_dir().join(".local").join("share").join("icons").join("hicolor"))
+        .output();
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn install_gui_launcher(_dev: bool) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn remove_gui_launcher(dev: bool) {
+    let suffix = if dev { "-dev" } else { "" };
+    let desktop_name = if dev { "atrium-dev.desktop" } else { "atrium.desktop" };
+    let _ = std::fs::remove_file(home_dir().join(".local/share/applications").join(desktop_name));
+    let _ = std::fs::remove_file(home_dir().join(".local/bin").join(format!("atrium-ui{suffix}")));
+}
+
+#[cfg(not(target_os = "linux"))]
+fn remove_gui_launcher(_dev: bool) {}
+
+fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
+    let opts: ClientOpts = parse_component(if dev { "client-dev" } else { "client" }, args)?;
+    let config_path = client_config_path_for(dev);
+    let key_path = client_key_path_for(dev);
+    let existing = if config_path.is_file() {
+        ClientConfig::load(&config_path).ok()
+    } else {
+        None
+    };
+    let rewrite = opts.force
+        || existing.is_none()
+        || opts.server.is_some()
+        || opts.owner.is_some()
+        || opts.coordinator.is_some()
+        || !opts.volumes.is_empty();
+    let config = if rewrite {
+        let server = opts
+            .server
+            .or_else(|| existing.as_ref().map(|c| c.server_url.clone()))
+            .context("--server URL is required to configure the client")?;
+        let owner = opts
+            .owner
+            .or_else(|| existing.as_ref().map(|c| c.owner.clone()))
+            .context("--owner is required to configure the client")?;
+        let volumes = if opts.volumes.is_empty() {
+            existing
+                .as_ref()
+                .map(|c| c.volumes.clone())
+                .unwrap_or_else(|| {
+                    if dev {
+                        vec![VolumeConfig::new("~/Atrium-dev")]
+                    } else {
+                        Vec::new()
+                    }
+                })
+        } else {
+            opts.volumes
+                .iter()
+                .map(|spec| {
+                    if let Some((name, path)) = spec.split_once('=') {
+                        let mut v = VolumeConfig::new(path);
+                        if !name.trim().is_empty() {
+                            v.name = name.trim().to_string();
+                        }
+                        v
+                    } else {
+                        let mut v = VolumeConfig::new(spec);
+                        if v.ignore.is_empty() {
+                            v.ignore = default_ignores();
+                        }
+                        v
+                    }
+                })
+                .collect()
+        };
+        let listen = opts
+            .listen
+            .or_else(|| existing.as_ref().map(|c| c.listen.clone()))
+            .unwrap_or_else(|| {
+                if dev {
+                    "127.0.0.1:7460".to_string()
+                } else {
+                    "127.0.0.1:7360".to_string()
+                }
+            });
+        let device_id = opts
+            .device_id
+            .or_else(|| existing.as_ref().map(|c| c.device_id.clone()))
+            .unwrap_or_else(default_device_id);
+        let config = ClientConfig {
+            server_url: server.trim().trim_end_matches('/').to_string(),
+            coordinator_url: opts
+                .coordinator
+                .map(|s| s.trim().trim_end_matches('/').to_string())
+                .or_else(|| existing.as_ref().map(|c| c.coordinator_url.clone()))
+                .unwrap_or_default(),
+            owner,
+            device_id,
+            listen,
+            key_file: Some(key_path.to_string_lossy().to_string()),
+            volumes,
+        };
+        config.save(&config_path)?;
+        config
+    } else {
+        existing.expect("existing config")
+    };
+    let key_path = config.key_path();
+    if let Some(src) = opts.import_key.as_deref() {
+        key::import_key(&expand_tilde(&src.to_string_lossy()), &key_path)?;
+    } else if key::load_key(&key_path)?.is_none() {
+        let (new_key, id) = key::generate_key();
+        key::save_key(&key_path, &id, &new_key)?;
+        println!("Generated new client key {id}. Run `atrium client key backup` to back it up.");
+    }
+    let (user, home) = current_user_home();
+    let bin_dir = Path::new(&key_path)
+        .parent()
+        .map(|_| {
+            home_dir()
+                .join(".local")
+                .join("bin")
+                .to_string_lossy()
+                .to_string()
+        })
+        .unwrap_or_else(|| home.clone());
+    let exe = component_exe(dev)?;
+    let exec = format!("{exe} client --config {} run", config_path.display());
+    let unit = format!(
+        "{}{}",
+        unit_header("Atrium client (zero-trust local key, sync and UI)"),
+        unit_service(&user, &home, &bin_dir, &exec, &[], 3)
+    );
+    let mut c = load_components();
+    set_component_enabled(&mut c, if dev { "client-dev" } else { "client" }, true)?;
+    save_components(&c)?;
+    let unit_name = if dev { "atrium-client-dev" } else { "atrium-client" };
+    if install_system_unit(unit_name, &unit)? {
+        println!("Enabled and started {unit_name}.service");
+    } else {
+        println!("Client enabled. Start it with: atrium client --config {} run", config_path.display());
+    }
+    Ok(())
+}
+
+fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
+    let opts: StorageOpts = parse_component(if dev { "storage-dev" } else { "storage" }, args)?;
+    let path = storage_config_path_for(dev);
+    let existing = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<StorageConfig>(&raw).ok());
+    let needs_metadata = existing
+        .as_ref()
+        .map(|c| c.control_url.trim().is_empty() || c.owner.trim().is_empty())
+        .unwrap_or(false);
+    let rewrite = opts.force
+        || existing.is_none()
+        || !opts.volumes.is_empty()
+        || opts.id.is_some()
+        || opts.coordinator.is_some()
+        || opts.control.is_some()
+        || opts.owner.is_some()
+        || needs_metadata;
+    let config = if rewrite {
+        let volumes = if opts.volumes.is_empty() {
+            existing
+                .as_ref()
+                .map(|c| c.volumes.clone())
+                .unwrap_or_default()
+        } else {
+            opts.volumes
+                .iter()
+                .map(|s| parse_volume_entry(s))
+                .collect::<Result<Vec<_>>>()?
+        };
+        if volumes.is_empty() {
+            bail!("at least one --volume PATH=BYTES is required to configure storage");
+        }
+        let coordinator = opts
+            .coordinator
+            .or_else(|| existing.as_ref().map(|c| c.coordinator_url.clone()))
+            .context("--coordinator URL is required to configure storage")?;
+        let coordinator = coordinator.trim().trim_end_matches('/').to_string();
+        let control_url = opts
+            .control
+            .or_else(|| existing.as_ref().map(|c| c.control_url.clone()))
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| derive_control_url(&coordinator));
+        let owner = opts
+            .owner
+            .or_else(|| existing.as_ref().map(|c| c.owner.clone()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "default".to_string());
+        let id = opts
+            .id
+            .or_else(|| existing.as_ref().map(|c| c.id.clone()))
+            .unwrap_or_else(|| {
+                if dev {
+                    format!("{}-dev", hostname())
+                } else {
+                    hostname()
+                }
+            });
+        let bind = opts
+            .bind
+            .or_else(|| existing.as_ref().map(|c| c.bind.clone()))
+            .unwrap_or_else(|| {
+                if dev {
+                    "0.0.0.0:7463".to_string()
+                } else {
+                    "0.0.0.0:7363".to_string()
+                }
+            });
+        let default_port = if dev { "7463" } else { "7363" };
+        let port = bind.rsplit(':').next().unwrap_or(default_port);
+        let advertise_url = opts
+            .advertise_url
+            .or_else(|| existing.as_ref().map(|c| c.advertise_url.clone()))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                let host = tailscale_ipv4().unwrap_or_else(hostname);
+                format!("http://{host}:{port}")
+            });
+        let location = opts
+            .location
+            .or_else(|| existing.as_ref().map(|c| c.location.clone()))
+            .unwrap_or_else(default_location);
+        let config = StorageConfig {
+            id,
+            bind,
+            volumes,
+            coordinator_url: coordinator,
+            control_url,
+            owner,
+            advertise_url: advertise_url.trim().trim_end_matches('/').to_string(),
+            location,
+        };
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&config)?)?;
+        std::fs::rename(&tmp, &path)?;
+        config
+    } else {
+        existing.expect("existing storage config")
+    };
+    let (user, home) = current_user_home();
+    let bin_dir = home_dir().join(".local").join("bin").to_string_lossy().to_string();
+    let exe = component_exe(dev)?;
+    let exec = format!("{exe} storage run --config {}", path.display());
+    let unit = format!(
+        "{}{}",
+        unit_header("Atrium storage (encrypted blob store)"),
+        unit_service(&user, &home, &bin_dir, &exec, &[], 2)
+    );
+    let mut c = load_components();
+    set_component_enabled(&mut c, if dev { "storage-dev" } else { "storage" }, true)?;
+    save_components(&c)?;
+    let unit_name = if dev { "atrium-storage-dev" } else { "atrium-storage" };
+    if install_system_unit(unit_name, &unit)? {
+        println!("Enabled and started {unit_name}.service (id {})", config.id);
+    } else {
+        println!("Storage enabled. Start it with: atrium storage run --config {}", path.display());
+    }
+    Ok(())
+}
+
+fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
+    let comp_name = if dev { "server-dev" } else { "server" };
+    let opts: ServerOpts = parse_component(comp_name, args)?;
+    let config_path = opts
+        .config
+        .clone()
+        .unwrap_or_else(|| server_config_path_for(dev));
+    let config_path = expand_tilde(&config_path.to_string_lossy());
+    let control_port = if dev { 7461 } else { 7361 };
+    let coord_port = if dev { 7462 } else { 7362 };
+    let storage_port = if dev { 7463 } else { 7363 };
+    let rqlite_http_port = if dev { 4401 } else { 4001 };
+    let rqlite_raft_port = if dev { 4402 } else { 4002 };
+    let default_id = || {
+        if dev {
+            format!("{}-dev", hostname())
+        } else {
+            hostname()
+        }
+    };
+    if !config_path.is_file() {
+        if !opts.bootstrap {
+            bail!(
+                "no server config at {} (pass --bootstrap to create the first server, or --config PATH)",
+                config_path.display()
+            );
+        }
+        let owner = opts.owner.clone().unwrap_or_else(|| "default".to_string());
+        let location = opts.location.clone().unwrap_or_else(|| "default".to_string());
+        let id = opts.id.clone().unwrap_or_else(default_id);
+        let data_name = if dev { "atrium-data-dev" } else { "atrium-data" };
+        let storage_dir = home_dir().join(data_name).to_string_lossy().to_string();
+        let root_name = if dev { "Atrium-dev" } else { "Atrium" };
+        let node_config = json!({
+            "control_url": format!("http://127.0.0.1:{control_port}"),
+            "id": id,
+            "desired": {
+                "node_id": id,
+                "owner": owner,
+                "location": location,
+                "storage_dir": storage_dir,
+                "quota_bytes": 0,
+                "bind_host": "0.0.0.0",
+                "bind_port": storage_port,
+                "coordinator_url": format!("http://127.0.0.1:{coord_port}"),
+                "advertise_url": "",
+                "enabled": true,
+                "atrium_root": "",
+                "atrium_roots": [],
+                "default_atrium_root": format!("~/{root_name}"),
+                "ingress_kbps": 0,
+                "egress_kbps": 0,
+                "personal_volumes": [],
+                "storage_volumes": []
+            },
+            "join_token": null,
+            "local_dirty": true
+        });
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&config_path, serde_json::to_vec_pretty(&node_config)?)?;
+        println!("Bootstrapped server config at {}", config_path.display());
+    }
+    let node_cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config_path)?)?;
+    let node_id = node_cfg["id"].as_str().unwrap_or(&hostname()).to_string();
+    let rqlited = find_rqlited()?;
+    let adv = opts
+        .rqlite_adv
+        .clone()
+        .or_else(tailscale_ipv4)
+        .unwrap_or_else(hostname);
+    let rqlite_dir_name = if dev { "rqlite-dev" } else { "rqlite" };
+    let rqlite_dir = home_dir()
+        .join(".local")
+        .join("share")
+        .join("atrium")
+        .join(rqlite_dir_name);
+    std::fs::create_dir_all(&rqlite_dir)?;
+    let mut rqlite_args = vec![
+        "-node-id".to_string(),
+        node_id.clone(),
+        "-http-addr".into(),
+        format!("0.0.0.0:{rqlite_http_port}"),
+        "-raft-addr".into(),
+        format!("0.0.0.0:{rqlite_raft_port}"),
+        "-raft-heartbeat-timeout".into(),
+        "3s".into(),
+        "-raft-election-timeout".into(),
+        "5s".into(),
+        "-raft-commit-timeout".into(),
+        "500ms".into(),
+        "-raft-leader-lease-timeout".into(),
+        "2s".into(),
+        "-http-adv-addr".into(),
+        format!("{adv}:{rqlite_http_port}"),
+        "-raft-adv-addr".into(),
+        format!("{adv}:{rqlite_raft_port}"),
+    ];
+    if let Some(join) = opts.rqlite_join.as_deref() {
+        rqlite_args.push("-join".into());
+        rqlite_args.push(join.to_string());
+        rqlite_args.push("-raft-non-voter".into());
+    }
+    rqlite_args.push(rqlite_dir.to_string_lossy().to_string());
+    let (user, home) = current_user_home();
+    let exe = component_exe(dev)?;
+    let bin_dir = home_dir().join(".local").join("bin").to_string_lossy().to_string();
+    let rqlite_exec = format!("{} {}", rqlited, shell_quote_args(&rqlite_args));
+    let rqlite_unit_name = if dev { "atrium-rqlited-dev" } else { "atrium-rqlited" };
+    let server_unit_name = if dev { "atrium-server-dev" } else { "atrium-server" };
+    let rqlite_unit = format!(
+        "{}{}",
+        unit_header(&format!(
+            "Atrium rqlite metadata store ({})",
+            if dev { "dev" } else { "prod" }
+        )),
+        unit_service(&user, &home, &bin_dir, &rqlite_exec, &[], 2)
+    );
+    let listen = opts
+        .listen
+        .unwrap_or_else(|| format!("0.0.0.0:{control_port}"));
+    let coord_listen = opts
+        .coord_listen
+        .unwrap_or_else(|| format!("0.0.0.0:{coord_port}"));
+    let edge_bind = opts.edge_bind.unwrap_or_else(|| {
+        if dev {
+            "127.0.0.1:8080".into()
+        } else {
+            "0.0.0.0:80".into()
+        }
+    });
+    let replication = std::env::var("ATRIUM_REPLICATION").unwrap_or_else(|_| "2".into());
+    let mut exec = format!(
+        "{exe} server --config {} run --listen {listen} --coord-listen {coord_listen}",
+        config_path.display()
+    );
+    if !edge_bind.trim().is_empty() {
+        exec.push_str(&format!(" --edge-bind {edge_bind}"));
+    }
+    let env = vec![
+        format!("ATRIUM_RQLITE_URL=http://127.0.0.1:{rqlite_http_port}"),
+        "ATRIUM_MESH_INPROCESS=1".to_string(),
+        "ATRIUM_ZERO_TRUST=1".to_string(),
+        "ATRIUM_SERVER_ROLE=1".to_string(),
+        format!("ATRIUM_REPLICATION={replication}"),
+    ];
+    let server_unit_fixed = format!(
+        "[Unit]\nDescription=Atrium server ({})\nAfter=network-online.target {rqlite_unit_name}.service\nWants=network-online.target\nRequires={rqlite_unit_name}.service\n\n{}",
+        if dev { "dev" } else { "prod" },
+        unit_service(&user, &home, &bin_dir, &exec, &env, 3)
+    );
+    if install_system_unit(rqlite_unit_name, &rqlite_unit)? {
+        println!("Enabled and started {rqlite_unit_name}.service");
+    }
+    let mut c = load_components();
+    set_component_enabled(&mut c, comp_name, true)?;
+    save_components(&c)?;
+    if install_system_unit(server_unit_name, &server_unit_fixed)? {
+        println!("Enabled and started {server_unit_name}.service");
+        println!(
+            "Admin setup: open http://127.0.0.1:{} to create the first account.",
+            listen.rsplit(':').next().unwrap_or("7361")
+        );
+    } else {
+        println!("Server enabled. Start it with: {exec}");
+    }
+    Ok(())
+}
+
+fn find_rqlited() -> Result<String> {
+    if let Ok(path) = std::env::var("ATRIUM_RQLITED_BIN") {
+        if !path.trim().is_empty() && Path::new(path.trim()).is_file() {
+            return Ok(path);
+        }
+    }
+    #[allow(unused_mut)]
+    let mut candidates = vec![
+        home_dir().join(".local").join("bin").join("rqlited"),
+        PathBuf::from("/usr/local/bin/rqlited"),
+        PathBuf::from("/usr/bin/rqlited"),
+    ];
+    #[cfg(windows)]
+    if let Ok(pd) = std::env::var("ProgramData") {
+        if !pd.trim().is_empty() {
+            candidates.push(
+                PathBuf::from(pd)
+                    .join("atrium")
+                    .join("bin")
+                    .join("rqlited.exe"),
+            );
+        }
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Ok(candidate.to_string_lossy().to_string());
+        }
+    }
+    bail!("rqlited binary not found; install rqlite or set ATRIUM_RQLITED_BIN")
+}
+
+fn shell_quote_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=+".contains(c))
+            {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Parser, Debug)]
+struct GuiOpts {
+    #[arg(long)]
+    force: bool,
+}
+
+fn gui_asset_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "atrium-gui-windows-x86_64.exe"
+    } else if cfg!(target_os = "macos") {
+        "atrium-gui-macos-universal.dmg"
+    } else {
+        "atrium-gui-linux-x86_64"
+    }
+}
+
+fn gui_channel_base() -> &'static str {
+    let dev = atrium_server::version::runtime_channel().eq_ignore_ascii_case("dev");
+    if dev {
+        "https://github.com/7e6i/atrium/releases/download/dev-latest"
+    } else {
+        "https://github.com/7e6i/atrium/releases/latest/download"
+    }
+}
+
+fn gui_install_target() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        if let Ok(pd) = std::env::var("ProgramData") {
+            if !pd.trim().is_empty() {
+                return PathBuf::from(pd).join("atrium").join("bin").join("atrium-gui.exe");
+            }
+        }
+        home_dir().join(".local").join("bin").join("atrium-gui.exe")
+    } else if cfg!(target_os = "macos") {
+        home_dir().join("Applications").join("Atrium.app")
+    } else {
+        home_dir().join(".local").join("bin").join("atrium-gui")
+    }
+}
+
+fn download_bytes(url: &str) -> Result<Vec<u8>> {
+    let resp = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(180))
+        .call()
+        .with_context(|| format!("download {url}"))?;
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut bytes)
+        .context("read downloaded desktop artifact")?;
+    if bytes.is_empty() {
+        bail!("downloaded desktop artifact is empty");
+    }
+    Ok(bytes)
+}
+
+fn download_gui_binary(force: bool) -> Result<()> {
+    let target = gui_install_target();
+    if cfg!(target_os = "macos") {
+        if target.is_dir() && !force {
+            return Ok(());
+        }
+        install_gui_macos(&target)?;
+        return Ok(());
+    }
+    if target.is_file() && !force {
+        return Ok(());
+    }
+    if let Ok(src) = std::env::var("ATRIUM_DESKTOP_BINARY") {
+        if !src.trim().is_empty() && Path::new(src.trim()).is_file() {
+            install_file(src.trim(), &target)?;
+            return Ok(());
+        }
+    }
+    let url = format!("{}/{}", gui_channel_base(), gui_asset_name());
+    let bytes = download_bytes(&url)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = target.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::rename(&tmp, &target)?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_gui_macos(target: &Path) -> Result<()> {
+    let url = format!("{}/{}", gui_channel_base(), gui_asset_name());
+    let dmg = std::env::temp_dir().join(format!("atrium-gui-{}.dmg", std::process::id()));
+    let mount = std::env::temp_dir().join(format!("atrium-dmg-{}", std::process::id()));
+    let bytes = download_bytes(&url)?;
+    std::fs::write(&dmg, &bytes)?;
+    std::fs::create_dir_all(&mount)?;
+    let attach = Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+        .arg(&mount)
+        .arg(&dmg)
+        .status()
+        .context("mount macOS desktop DMG")?;
+    if !attach.success() {
+        let _ = std::fs::remove_file(&dmg);
+        bail!("hdiutil attach failed for {}", dmg.display());
+    }
+    let app = std::fs::read_dir(&mount)
+        .ok()
+        .and_then(|rd| {
+            rd.flatten().find_map(|e| {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("app") {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+        });
+    let result = (|| -> Result<()> {
+        let app = app.ok_or_else(|| anyhow::anyhow!("no .app found inside desktop DMG"))?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if target.exists() {
+            std::fs::remove_dir_all(target)?;
+        }
+        let status = Command::new("cp")
+            .args(["-R"])
+            .arg(&app)
+            .arg(target)
+            .status()
+            .context("copy Atrium.app")?;
+        if !status.success() {
+            bail!("copy Atrium.app failed");
+        }
+        Ok(())
+    })();
+    let _ = Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount).status();
+    let _ = std::fs::remove_file(&dmg);
+    let _ = std::fs::remove_dir_all(&mount);
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_gui_macos(_target: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_shortcut(target: &Path) -> Result<()> {
+    let ps = format!(
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Atrium.lnk')); $s.TargetPath='{}'; $s.WorkingDirectory=Split-Path '{}'; $s.Save()",
+        target.to_string_lossy().replace('\'', "''"),
+        target.to_string_lossy().replace('\'', "''")
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+        .status()
+        .context("create Start Menu shortcut")?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn install_windows_shortcut(_target: &Path) -> Result<()> {
+    Ok(())
+}
+
+fn install_file(src: &str, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(src, dst)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+fn enable_gui(args: Vec<OsString>) -> Result<()> {
+    let opts: GuiOpts = parse_component("gui", args)?;
+    download_gui_binary(opts.force)?;
+    #[cfg(target_os = "linux")]
+    install_gui_launcher(false)?;
+    #[cfg(target_os = "windows")]
+    install_windows_shortcut(&gui_install_target())?;
+    #[cfg(target_os = "macos")]
+    println!("Installed Atrium.app to {}", gui_install_target().display());
+    let mut c = load_components();
+    set_component_enabled(&mut c, "gui", true)?;
+    save_components(&c)?;
+    println!("GUI app installed.");
+    Ok(())
+}
+
+fn disable_component(component: &str) -> Result<()> {
+    let mut c = load_components();
+    let (base, dev) = split_component_name(component);
+    let suffix = if dev { "-dev" } else { "" };
+    match base {
+        "client" => {
+            disable_system_unit(&format!("atrium-client{suffix}"), true)?;
+            set_component_enabled(&mut c, component, false)?;
+        }
+        "storage" => {
+            disable_system_unit(&format!("atrium-storage{suffix}"), true)?;
+            set_component_enabled(&mut c, component, false)?;
+        }
+        "server" => {
+            disable_system_unit(&format!("atrium-server{suffix}"), true)?;
+            disable_system_unit(&format!("atrium-rqlited{suffix}"), false)?;
+            set_component_enabled(&mut c, component, false)?;
+        }
+        "gui" => {
+            remove_gui_launcher(false);
+            let target = gui_install_target();
+            if target.is_dir() {
+                let _ = std::fs::remove_dir_all(&target);
+            } else {
+                let _ = std::fs::remove_file(&target);
+            }
+            set_component_enabled(&mut c, component, false)?;
+        }
+        _ => bail!(
+            "unknown component '{component}' (expected one of: {})",
+            COMPONENT_NAMES.join(", ")
+        ),
+    }
+    save_components(&c)?;
+    println!("Disabled component '{component}' (config/data kept)");
+    Ok(())
+}
+
+fn component_units(name: &str) -> Vec<String> {
+    let (base, dev) = split_component_name(name);
+    let suffix = if dev { "-dev" } else { "" };
+    match base {
+        "server" => vec![format!("atrium-rqlited{suffix}"), format!("atrium-server{suffix}")],
+        "client" => vec![format!("atrium-client{suffix}")],
+        "storage" => vec![format!("atrium-storage{suffix}")],
+        _ => Vec::new(),
+    }
+}
+
+fn restart_component(component: Option<&str>) -> Result<()> {
+    let c = load_components();
+    let mut units = Vec::new();
+    match component {
+        Some(name) => {
+            if !COMPONENT_NAMES.contains(&name) {
+                bail!(
+                    "unknown component '{name}' (expected one of: {})",
+                    COMPONENT_NAMES.join(", ")
+                );
+            }
+            if !component_enabled(&c, name) {
+                bail!("component '{name}' is not enabled");
+            }
+            units = component_units(name);
+        }
+        None => {
+            // Server/rqlited first so dependants restart after metadata.
+            for name in ["server", "storage", "client", "server-dev", "storage-dev", "client-dev"] {
+                if component_enabled(&c, name) {
+                    units.extend(component_units(name));
+                }
+            }
+        }
+    }
+    if units.is_empty() {
+        println!("No enabled components to restart.");
+        return Ok(());
+    }
+    for unit in units {
+        if restart_system_unit(&unit)? {
+            println!("Restarted {unit}.service");
+        } else {
+            println!("Would restart {unit}.service (systemd unavailable)");
+        }
+    }
+    Ok(())
+}
+
+fn status(json_out: bool) -> Result<()> {
+    let c = load_components();
+    if json_out {
+        let mut components = serde_json::Map::new();
+        let mut configs = serde_json::Map::new();
+        for name in COMPONENT_NAMES {
+            components.insert(name.to_string(), json!(component_enabled(&c, name)));
+            let (base, dev) = split_component_name(name);
+            let path = match base {
+                "client" => client_config_path_for(dev),
+                "storage" => storage_config_path_for(dev),
+                "gui" => gui_install_target(),
+                _ => server_config_path_for(dev),
+            };
+            configs.insert(name.to_string(), json!(path));
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "components": components,
+                "registry": registry_path(),
+                "configs": configs,
+            }))?
+        );
+    } else {
+        for name in COMPONENT_NAMES {
+            let (base, dev) = split_component_name(name);
+            let path = match base {
+                "client" => client_config_path_for(dev),
+                "storage" => storage_config_path_for(dev),
+                "gui" => gui_install_target(),
+                _ => server_config_path_for(dev),
+            };
+            println!(
+                "{:<12} {:<8} {}",
+                name,
+                if component_enabled(&c, name) { "enabled" } else { "disabled" },
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn init_windows_defaults() {
+    let Ok(pd) = std::env::var("ProgramData") else {
+        return;
+    };
+    if pd.trim().is_empty() {
+        return;
+    }
+    let base = PathBuf::from(pd).join("atrium");
+    for (var, file) in [
+        ("ATRIUM_COMPONENTS_FILE", "components.json"),
+        ("ATRIUM_CLIENT_CONFIG", "client.json"),
+        ("ATRIUM_CLIENT_KEY_FILE", "client-key.json"),
+        ("ATRIUM_CLIENT_CACHE_DIR", "cache"),
+        ("ATRIUM_STORAGE_CONFIG", "storage.json"),
+        ("ATRIUM_NODE_CONFIG", "node.json"),
+        ("ATRIUM_CLIENT_DEV_CONFIG", "client-dev.json"),
+        ("ATRIUM_CLIENT_DEV_KEY_FILE", "client-dev-key.json"),
+        ("ATRIUM_STORAGE_DEV_CONFIG", "storage-dev.json"),
+        ("ATRIUM_NODE_DEV_CONFIG", "node-dev.json"),
+    ] {
+        let has_value = std::env::var(var)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        if !has_value {
+            std::env::set_var(var, base.join(file));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn init_windows_defaults() {}
+
+pub async fn run_with_args(args: Vec<OsString>) -> Result<()> {
+    init_windows_defaults();
+    let mut argv = vec![OsString::from("atrium-components")];
+    argv.extend(args);
+    let cli = ComponentsCli::parse_from(argv);
+    match cli.cmd {
+        ComponentsCmd::Status { json } => status(json),
+        ComponentsCmd::Current => {
+            let c = load_components();
+            let names: Vec<&str> = COMPONENT_NAMES
+                .iter()
+                .copied()
+                .filter(|name| component_enabled(&c, name))
+                .collect();
+            println!("{}", names.join(","));
+            Ok(())
+        }
+        ComponentsCmd::Enable { component, args } => {
+            if !COMPONENT_NAMES.contains(&component.as_str()) {
+                bail!(
+                    "unknown component '{component}' (expected one of: {})",
+                    COMPONENT_NAMES.join(", ")
+                );
+            }
+            let (base, dev) = split_component_name(&component);
+            match base {
+                "client" => enable_client(args, dev),
+                "storage" => enable_storage(args, dev),
+                "server" => enable_server(args, dev),
+                "gui" => enable_gui(args),
+                _ => unreachable!(),
+            }
+        }
+        ComponentsCmd::Disable { component } => disable_component(&component),
+        ComponentsCmd::Restart { component } => restart_component(component.as_deref()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_parser_accepts_suffixes() {
+        assert_eq!(parse_size("1024").unwrap(), 1024);
+        assert_eq!(parse_size("1K").unwrap(), 1024);
+        assert_eq!(parse_size("2G").unwrap(), 2 * 1024 * 1024 * 1024);
+        assert_eq!(parse_size("0.5T").unwrap(), 512 * 1024 * 1024 * 1024);
+        assert!(parse_size("nope").is_err());
+    }
+
+    #[test]
+    fn volume_spec_requires_quota() {
+        let vol = parse_volume_entry("/tmp/atrium=2G").unwrap();
+        assert_eq!(vol.path, "/tmp/atrium");
+        assert_eq!(vol.quota_bytes, Some(2 * 1024 * 1024 * 1024));
+        assert!(parse_volume_entry("/tmp/atrium").is_err());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Storage component daemon
+// ---------------------------------------------------------------------------
+
+#[derive(Parser, Debug)]
+struct StorageCli {
+    #[command(subcommand)]
+    cmd: StorageCmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum StorageCmd {
+    /// Run the storage daemon from a storage.json config and register with the coordinator.
+    Run {
+        #[arg(long, env = "ATRIUM_STORAGE_CONFIG")]
+        config: Option<PathBuf>,
+    },
+}
+
+pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
+    init_windows_defaults();
+    let mut argv = vec![OsString::from("atrium")];
+    argv.extend(args);
+    let cli = StorageCli::parse_from(argv);
+    match cli.cmd {
+        StorageCmd::Run { config } => {
+            let path = config.unwrap_or_else(|| storage_config_path_for(false));
+            let cfg: StorageConfig = serde_json::from_str(
+                &std::fs::read_to_string(&path)
+                    .with_context(|| format!("read storage config {}", path.display()))?,
+            )
+            .context("parse storage config")?;
+            let node_config = StorageNodeConfig {
+                id: cfg.id.clone(),
+                volumes: cfg
+                    .volumes
+                    .iter()
+                    .map(|v| (expand_tilde(&v.path), v.quota_bytes))
+                    .collect(),
+            };
+            let bind: SocketAddr = cfg
+                .bind
+                .parse()
+                .with_context(|| format!("invalid storage bind '{}'", cfg.bind))?;
+            let app = atrium_storage::app(&node_config)?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(5))
+                .build()?;
+            let coord = cfg.coordinator_url.trim().trim_end_matches('/').to_string();
+            let advertise = if cfg.advertise_url.trim().is_empty() {
+                let port = bind.port();
+                format!("http://{}:{port}", hostname())
+            } else {
+                cfg.advertise_url.clone()
+            };
+            let reg_id = cfg.id.clone();
+            let reg_loc = cfg.location.clone();
+            let heartbeat_control = if cfg.control_url.trim().is_empty() {
+                derive_control_url(&coord)
+            } else {
+                cfg.control_url.trim().trim_end_matches('/').to_string()
+            };
+            let heartbeat_id = cfg.id.clone();
+            let heartbeat_owner = if cfg.owner.trim().is_empty() {
+                "default".to_string()
+            } else {
+                cfg.owner.trim().to_string()
+            };
+            let heartbeat_status = {
+                let id = cfg.id.clone();
+                let bind = cfg.bind.clone();
+                let advertise_url = advertise.clone();
+                let location = cfg.location.clone();
+                let coordinator_url = coord.clone();
+                let volumes: Vec<serde_json::Value> = cfg
+                    .volumes
+                    .iter()
+                    .map(|v| {
+                        json!({
+                            "path": v.path,
+                            "quota_bytes": v.quota_bytes,
+                        })
+                    })
+                    .collect();
+                move || {
+                    json!({
+                        "role": "storage",
+                        "id": id,
+                        "bind": bind,
+                        "advertise_url": advertise_url,
+                        "location": location,
+                        "coordinator_url": coordinator_url,
+                        "volumes": volumes,
+                    })
+                }
+            };
+            atrium_server::component_heartbeat::spawn_component_heartbeat(
+                heartbeat_control,
+                heartbeat_id,
+                "storage",
+                heartbeat_owner,
+                None,
+                heartbeat_status,
+            );
+            if !coord.is_empty() {
+                let register_client = client.clone();
+                let coord_task = coord.clone();
+                tokio::spawn(async move {
+                    let url = format!("{coord_task}/api/storage/nodes");
+                    loop {
+                        match register_client
+                            .post(&url)
+                            .json(&json!({"id": reg_id, "url": advertise, "location": reg_loc}))
+                            .send()
+                            .await
+                        {
+                            Ok(resp) if resp.status().is_success() => {}
+                            Ok(resp) => eprintln!("warning: coordinator registration returned {}", resp.status()),
+                            Err(err) => eprintln!("warning: coordinator registration failed: {err}"),
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    }
+                });
+            } else {
+                eprintln!("warning: coordinator_url is empty; storage will not be registered");
+            }
+            let listener = tokio::net::TcpListener::bind(bind).await?;
+            println!(
+                "atrium storage '{}' listening on http://{bind} (coordinator {coord})",
+                cfg.id
+            );
+            axum::serve(listener, app).await?;
+            Ok(())
+        }
+    }
+}

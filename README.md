@@ -1,0 +1,238 @@
+# Atrium — a distributed family data mesh
+
+Atrium is a self-hostable data mesh for family and personal machines: one
+plaintext working copy on each node, backed by encrypted, deduplicated
+snapshots spread across your own storage nodes.
+
+One binary runs one **node** per machine with every role built in: storage,
+rqlite voter, coordinator, control plane (web UI), and an optional entrypoint.
+Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
+**restic-format repositories** managed by `rustic_core`.
+
+## Quick start
+
+**Linux / macOS**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
+```
+
+**Windows** (PowerShell as Administrator) — joins an existing mesh
+
+```powershell
+$env:ATRIUM_CONTROL_URL = "http://<mesh-host>:8080"
+$env:ATRIUM_JOIN_TOKEN  = "amj_..."
+$env:ATRIUM_OWNER       = "alice"
+$env:ATRIUM_LOCATION    = "desktop"
+irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
+```
+
+On Linux the installer offers independent components:
+
+- **Client** (default on) — local data key, client-side encryption/decryption,
+  sync and local UI on `http://127.0.0.1:7360`.
+- **GUI** (default on with client) — installs the Tauri desktop app/launcher;
+  can also be enabled independently with `atrium components enable gui`.
+- **Storage** (default on) — encrypted blob storage sharing a volume/quota;
+  asks for a storage directory (default `~/atrium-data`) and quota (default 100 GiB).
+- **Server** (default off, advanced/administrators) — control plane, coordinator
+  and rqlite (`atrium-rqlited.service` + `atrium-server.service`). Enable with
+  `--server` / `--components server,storage`; first server bootstraps a mesh,
+  additional servers require an admin-issued join token.
+
+The installer writes system-wide systemd units in `/etc/systemd/system` (via
+`sudo`) per enabled component, runs as the invoking user, and persists the
+selection in `~/.config/atrium/components.json`. Add or remove components later:
+
+```bash
+atrium components status
+atrium components enable client --server http://<mesh> --owner <name> --volume ~/Atrium
+atrium components enable storage --coordinator http://<mesh> --volume /srv/atrium=500G
+atrium components enable server --bootstrap --owner <admin>
+atrium components disable client
+```
+
+Optional dev/test copies — `client-dev`, `storage-dev`, `server-dev` — run alongside production using ports 7460-7463 (rqlite 4401/4402), separate config/key files and defaults (`~/Atrium-dev`, `~/atrium-data-dev`). Enable them in the installer prompt/`--dev`/`ATRIUM_COMPONENTS=...,client-dev,...` or later with `atrium components enable client-dev ...`.
+
+Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
+
+macOS install/service setup: `scripts/install-macos.sh` (launchd LaunchDaemons).
+
+Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
+
+
+Non-interactive installs default to `client,storage` and accept
+`ATRIUM_COMPONENTS=client,storage,server` or `--client/--no-client`,
+`--storage/--no-storage`, `--server/--no-server`.
+
+The installer and `atrium components` also support the zero-trust client/server
+architecture: keys/encryption stay on clients, servers route and store
+ciphertext only. See [`docs/zero-trust.md`](docs/zero-trust.md). 
+
+Windows installs the same components: interactive installs prompt for
+**Client** (default yes), **Storage** (default yes) and **Server** (default no,
+advanced/admin), or pass `ATRIUM_COMPONENTS=client,storage` / `-Components`.
+The installer downloads `atrium.exe` (and `rqlited.exe` only when the server
+component is selected), configures the chosen components under
+`%ProgramData%\atrium\`, and registers the `AtriumNode` Windows service (runs
+as SYSTEM at boot). The service supervisor reads
+`%ProgramData%\atrium\components.json` and starts/stops only enabled
+components, so `atrium.exe components enable|disable client|storage|server`
+works later without reinstalling. Client UI: <http://localhost:7360>; server
+admin UI: <http://localhost:7361>.
+
+To add another Linux node, run the same installer there and join it from the
+mesh UI (or pass `--mesh-url`, `--owner`, `--token` and `--location`).
+
+### Upgrade or reset a test mesh
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | ATRIUM_UPGRADE=1 sh
+atrium upgrade            # or, from an installed binary; --channel dev for dev builds
+atrium --version          # CalVer, e.g. 2026.12.23.57
+
+# Delete all rqlite mesh metadata so first-run setup can be tested again:
+ATRIUM_RQLITE_URL=http://127.0.0.1:4001 atrium mesh reset --yes --local
+```
+
+### Test locally from source
+
+```bash
+git clone https://github.com/7e6i/atrium.git
+cd atrium
+cargo build --workspace
+(cd local-app/web && npm install && npm run build)
+
+rqlited -node-id node-1 -http-addr 127.0.0.1:4001 -raft-addr 127.0.0.1:4002 ./data/rqlite &
+ATRIUM_RQLITE_URL=http://127.0.0.1:4001 ./target/debug/atrium control --bind 127.0.0.1:7361
+```
+
+More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
+
+## Roles in the single binary
+
+- **`atrium run`** — runs the local node stack: storage, rqlite voter,
+  coordinator, control plane/UI, and optional entrypoint at
+  `http://localhost:7361`. Snapshots Atrium roots into the owner's repository
+  and reports status to the mesh.
+- **`atrium node init`** — bootstrap a first node and its rqlite cluster
+  (installer default).
+- **`atrium join <mesh-url>`** — join an existing mesh with `--owner` and
+  `--token`, write local-node config, and start the local stack.
+- **`atrium node`** — storage capability. Serves restic repositories over the
+  restic REST protocol, with per-volume hard quotas.
+- **`atrium coord`** — coordinator capability: node registry/health, repository
+  catalog, object placement, repair, prune leases.
+- **`atrium control`** — control plane (web UI + management API): users,
+  sessions, nodes, desired config, mesh config/join tokens, quota, installers,
+  node directory, ingress.
+- **`atrium join`** — join this node to an existing mesh (writes its config,
+  registers it with the mesh join token and the node token). Joined nodes run
+  rqlite as non-voting replicas by default. See [`docs/mesh.md`](docs/mesh.md).
+- **`atrium mesh status|reset`** — local mesh metadata helpers.
+- **`atrium edge`** — the optional entrypoint: a routing-only load balancer in
+  front of the control plane and coordinator, in-process on each node. It
+  health-checks backends discovered from rqlite.
+- **`atrium upgrade`** — replace this binary with the latest GitHub release.
+  Installed nodes also check for stable releases in the background and update
+  themselves automatically (set `ATRIUM_AUTO_UPGRADE=0` to disable).
+
+The Vue + TypeScript frontend in `local-app/web/` builds to
+`local-app/server/static` and is embedded in `atrium` at compile time.
+
+Everything compiles on Linux, macOS, and Windows. This is an **alpha**: expect
+breaking changes without migrations.
+
+## How storage works
+
+```
+node (Atrium roots, plaintext)
+  └─ snapshot on change ──> rustic_core repository
+                                │
+                      atrium-backend::fleet
+             write N nodes · record placement · read any · repair
+                                │
+             ┌──────────────────┼──────────────────┐
+           node A             node B             node C
+                                │
+rqlite: users/nodes · node registry + locations · repos
+        · repo_objects (placement) · prune leases
+```
+
+- **One repository per owner.** Repository password is derived from the
+  owner's data key; nodes only ever see ciphertext.
+- **Nodes store files by name** (`config`, `data/<xx>/<id>`, `index/…`,
+  `snapshots/…`, `keys/…`, `locks/…`) and reject any upload whose content does
+  not hash to its name.
+- **Placement**: every object is written to `--replication` nodes (default 2),
+  preferring distinct locations. Reads try recorded holders first, then any
+  online node.
+- **Repair** verifies recorded holders, drops copies that vanished, and copies
+  from a live replica until the replication factor is met.
+- **Escape hatch**: the format is restic's. `restic -r
+  rest:http://node:7363/repos/<owner>/ snapshots` works.
+
+Ports: `7361` control plane/web UI, `7362` coordinator, `7363` storage,
+`4001`/`4002` rqlite HTTP/Raft.
+
+## Atrium roots, ignore rules and quota
+
+- **Atrium roots**: in the mesh UI add folders whose contents become part of
+  your logical Atrium. Everything inside a root is snapshotted; a second root
+  can live on another drive.
+- **Ignore patterns** per root, seeded with common noise/secrets: `.git`,
+  `node_modules`, `venv`, `.venv`, `__pycache__`, `*.pyc`, `.cache`, `tmp`,
+  `temp`, `*.tmp`, `*.log`, `.env`, `.env.*`, `*.env`, `.DS_Store`, `Thumbs.db`.
+- **Residency**: `local` paths are excluded from snapshots; everything else is
+  backed up.
+- **Quota**: `pool capacity / user count`, hard, no borrowing and no eviction.
+  An over-quota owner's nodes pause backups with a clear message.
+- **Repair** is manual for now: `POST /api/repos/<owner>/repair` on the
+  coordinator (retention/repair scheduling is next).
+- **Updates**: nodes check for newer stable releases in the background and
+  upgrade themselves within about ten minutes (staggered to avoid restarting
+  the whole mesh together). The Nodes tab shows versions and offers an
+  immediate manual Upgrade; `ATRIUM_AUTO_UPGRADE=0` disables automatic
+  updates.
+
+## Development
+
+```bash
+cargo test --workspace          # Rust: engine, node protocol, coordinator, control plane
+(cd local-app/web && npm run typecheck && npm test && npm run build)
+python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt
+.venv/bin/python -m pytest tests -q     # real processes + rqlited
+```
+
+The node protocol tests also run the real `restic` and `rustic` binaries when
+they are on `PATH`; CI installs both pinned versions.
+
+### Layout
+
+- `crates/atrium-backend` — pinned `rustic_core` wrapper + fleet backend
+- `crates/atrium-node` — storage node (restic REST protocol)
+- `crates/atrium-coord` — placement, repair, leases
+- `crates/atrium-control` — control plane + embedded UI
+- `crates/atrium-node` — node runtime (root snapshots, node lifecycle)
+- `crates/atrium-core` — shared records and key primitives
+- `crates/atrium-server`, `crates/atrium` — embedded assets and the CLI
+
+## Documentation
+
+- [`docs/snapshots.md`](docs/snapshots.md) — repositories, snapshots, retention
+- [`docs/encryption.md`](docs/encryption.md) — threat model and key handling
+- [`docs/mesh.md`](docs/mesh.md) — unified-node design, bootstrap, join, ingress
+- [`docs/map.md`](docs/map.md) — Map page, ZIP geocoding and node latency probes
+- [`docs/rustic-plan.md`](docs/rustic-plan.md) — the switch to rustic, phase by phase
+- [`docs/glossary.md`](docs/glossary.md) — canonical vocabulary
+- [`docs/testing.md`](docs/testing.md) — local and installer test flows
+
+## What's missing
+
+- Restore to a chosen folder from the portal (browsing and file download work;
+  nodes already pull files that are missing locally).
+- Conflict copies for divergent edits on two nodes.
+- Automatic node key enrollment; export/copy the key file for now.
+- Automatic repair scheduling (repair is an explicit coordinator call).
+- Metadata is only partially hidden: file names are inside encrypted trees, but
+  object sizes/timings and the owner-scoped repository id are visible.

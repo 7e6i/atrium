@@ -1,0 +1,218 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api } from './api'
+import AdminScreen from './components/AdminScreen.vue'
+import ComponentsScreen from './components/ComponentsScreen.vue'
+import AppNavbar from './components/AppNavbar.vue'
+import LoginScreen from './components/LoginScreen.vue'
+import MapScreen from './components/MapScreen.vue'
+import MeshScreen from './components/MeshScreen.vue'
+import PreferencesScreen from './components/PreferencesScreen.vue'
+import SnapshotBrowser from './components/SnapshotBrowser.vue'
+import { clearAllTreeCaches } from './treeCache'
+import { clearAllMeshCaches } from './meshCache'
+import { startVersionAutoRefresh } from './versionRefresh'
+
+const auth = ref<any>(null)
+const booting = ref(true)
+const bootError = ref('')
+const view = ref<'main' | 'preferences'>('main')
+const activeTab = ref<'atrium' | 'mesh' | 'map' | 'admin' | 'components'>('atrium')
+let authRetryTimer: ReturnType<typeof setTimeout> | null = null
+let authAttempts = 0
+let stopVersionAutoRefresh: (() => void) | null = null
+
+const navActive = computed(() => (view.value === 'preferences' ? 'preferences' : activeTab.value))
+function defaultTab(): 'atrium' {
+  return 'atrium'
+}
+
+async function loadAuth() {
+  if (authRetryTimer) {
+    clearTimeout(authRetryTimer)
+    authRetryTimer = null
+  }
+  if (!auth.value) booting.value = true
+  bootError.value = ''
+  try {
+    auth.value = await api.me()
+    authAttempts = 0
+  } catch (error: any) {
+    // A brief database leader election or a startup retry answers 503; retry
+    // quietly instead of dropping the user onto the login screen.
+    if (error?.status === 503 || error?.status === 502) {
+      authAttempts += 1
+      if (authAttempts <= 30) {
+        authRetryTimer = setTimeout(loadAuth, 2000)
+        return
+      }
+    }
+    if (auth.value?.authenticated) return
+    bootError.value = error.message
+  } finally {
+    if (!authRetryTimer) {
+      booting.value = false
+      if (typeof window !== 'undefined') {
+        const authed = !!auth.value?.authenticated
+        const onLogin = window.location.pathname.replace(/\/+$/, '') === '/login'
+        if (!authed && !onLogin) history.replaceState({}, '', '/login')
+        if (authed && onLogin) {
+          history.replaceState({}, '', pathFor(defaultTab()))
+        }
+      }
+      syncFromLocation()
+    }
+  }
+}
+
+function onAuthenticated(result: any) {
+  auth.value = result
+  view.value = 'main'
+  activeTab.value = defaultTab()
+}
+
+type RouteTarget = 'atrium' | 'mesh' | 'map' | 'admin' | 'components' | 'preferences' | 'login'
+const ROUTES: Record<string, RouteTarget> = {
+  '/': 'atrium',
+  '/atrium': 'atrium',
+  '/mesh': 'mesh',
+  '/map': 'map',
+  '/admin': 'admin',
+  '/components': 'components',
+  '/preferences': 'preferences',
+  '/login': 'login',
+}
+
+function pathFor(target: RouteTarget): string {
+  return `/${target}`
+}
+
+function applyRoute(target: RouteTarget) {
+  if (target === 'login') {
+    view.value = 'main'
+    return
+  }
+  if (target === 'preferences') {
+    view.value = 'preferences'
+    return
+  }
+  if (target === 'admin' && !auth.value?.is_admin) {
+    target = 'atrium'
+  }
+  view.value = 'main'
+  activeTab.value = target
+}
+
+function syncFromLocation() {
+  const path = (typeof window !== 'undefined' ? window.location.pathname : '/') || '/'
+  let target = ROUTES[path.replace(/\/+$/, '') || '/'] || 'atrium'
+  if (target === 'admin' && !auth.value?.is_admin) {
+    target = 'atrium'
+    if (typeof window !== 'undefined') history.replaceState({}, '', pathFor(target))
+  }
+  applyRoute(target)
+}
+
+function onNavigate(target: string) {
+  const route = (ROUTES[`/${target}`] || target) as RouteTarget
+  applyRoute(route)
+  if (typeof window !== 'undefined' && route !== 'login') {
+    const path = pathFor(route)
+    if (window.location.pathname !== path) {
+      history.pushState({}, '', path)
+    }
+  }
+}
+
+function onPopState() {
+  syncFromLocation()
+}
+
+onMounted(() => {
+  window.addEventListener('popstate', onPopState)
+  stopVersionAutoRefresh = startVersionAutoRefresh()
+})
+onUnmounted(() => {
+  window.removeEventListener('popstate', onPopState)
+  if (authRetryTimer) clearTimeout(authRetryTimer)
+  if (stopVersionAutoRefresh) stopVersionAutoRefresh()
+})
+
+async function onLogout() {
+  try {
+    await api.logout()
+  } catch {
+    // Ignore logout errors; refresh auth state below anyway.
+  }
+  view.value = 'main'
+  activeTab.value = 'atrium'
+  clearAllTreeCaches()
+  clearAllMeshCaches()
+  await loadAuth()
+}
+
+onMounted(loadAuth)
+</script>
+
+<template>
+  <div v-if="booting" class="auth-wrap">
+    <div class="card">Loading…</div>
+  </div>
+  <div v-else-if="bootError" class="auth-wrap">
+    <div class="auth-card">
+      <div class="banner bad">{{ bootError }}</div>
+      <button class="btn btn-primary btn-block" @click="loadAuth">Retry</button>
+    </div>
+  </div>
+  <LoginScreen
+    v-else-if="!auth?.authenticated"
+    :needs-setup="!!auth?.needs_setup"
+    :auth-mode="auth?.auth_mode || 'local'"
+    :providers="auth?.providers || []"
+    :mode="auth?.mode || 'central'"
+    @authenticated="onAuthenticated"
+  />
+  <template v-else>
+    <AppNavbar
+      :user="auth.username"
+      :active="navActive"
+      :mesh="!!auth?.capabilities?.mesh"
+      :is-admin="!!auth?.is_admin"
+      @navigate="onNavigate"
+      @logout="onLogout"
+    />
+    <PreferencesScreen
+      v-if="view === 'preferences'"
+      :user="auth.username"
+      @navigate="onNavigate"
+    />
+    <div v-else class="shell">
+      <SnapshotBrowser
+        v-if="activeTab === 'atrium'"
+        :owner="auth.username"
+        latest-only
+        title="Atrium"
+        description="Your logical Atrium: the latest backup across your nodes. Browse folders and download files."
+        @navigate="onNavigate"
+      />
+      <MeshScreen
+        v-else-if="activeTab === 'mesh'"
+        :user="auth.username"
+        :is-admin="!!auth?.is_admin"
+        @navigate="onNavigate"
+        @logout="onLogout"
+      />
+      <MapScreen v-else-if="activeTab === 'map'" />
+      <ComponentsScreen
+        v-else-if="activeTab === 'components'"
+        :user="auth.username"
+        :is-admin="!!auth?.is_admin"
+      />
+      <AdminScreen
+        v-else-if="activeTab === 'admin' && auth?.is_admin"
+        :user="auth.username"
+        @logout="onLogout"
+      />
+    </div>
+  </template>
+</template>

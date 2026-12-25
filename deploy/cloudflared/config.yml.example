@@ -1,0 +1,23 @@
+# Example Cloudflare Tunnel config for exposing a mesh control plane.
+#
+# Recommended for a family mesh: use a remotely-managed tunnel and run the same
+# connector token on multiple control-capable nodes so Cloudflare spreads
+# traffic across whichever nodes are online:
+#
+#   cloudflared tunnel run --token <TUNNEL_TOKEN>
+#
+# Or run with a locally-managed config (copy credentials to each connector):
+#   cloudflared tunnel --config /etc/cloudflared/config.yml run
+#
+# Point the public hostname at the local `atrium edge` listener (8080). The
+# edge fronts both the control plane and the coordinator, so one hostname is
+# enough. If you run without the edge, target 127.0.0.1:7361 instead.
+# Public exposure requires OIDC (auth_provider=oidc).
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: mesh.example.com
+    service: http://127.0.0.1:8080
+  - service: http_status:404

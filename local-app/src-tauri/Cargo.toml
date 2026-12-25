@@ -1,0 +1,32 @@
+[workspace]
+
+[package]
+name = "atrium-gui"
+version = "0.1.0"
+description = "Atrium desktop shell (system webview + local node)"
+edition = "2021"
+
+[lib]
+name = "atrium_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+anyhow = "1"
+atrium-client = { path = "../../crates/atrium-client" }
+atrium-core = { path = "../../crates/atrium-core" }
+axum = "0.7"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

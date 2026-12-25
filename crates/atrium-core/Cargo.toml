@@ -1,0 +1,14 @@
+[package]
+name = "atrium-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+pbkdf2.workspace = true
+hex.workspace = true
+serde.workspace = true
+sha2.workspace = true

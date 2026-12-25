@@ -1,0 +1,29 @@
+[package]
+name = "atrium-backend"
+version.workspace = true
+edition.workspace = true
+description = "Atrium's storage engine wrapper around rustic (restic-compatible repositories)"
+
+[dependencies]
+anyhow = { workspace = true }
+atrium-core = { path = "../atrium-core" }
+bytes = "1"
+log = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+ureq = { workspace = true }
+# Pinned exactly: rustic_core is pre-1.0 and makes breaking changes between
+# minor releases. Every use of it lives in this crate so an upgrade is a
+# change to one module, not the whole workspace.
+rustic_core = "=0.14.0"
+rustic_backend = { version = "=0.8.0", default-features = false }
+
+[dev-dependencies]
+atrium-coord = { path = "../atrium-coord" }
+atrium-core = { path = "../atrium-core" }
+atrium-storage = { path = "../atrium-storage" }
+axum.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ureq.workspace = true
