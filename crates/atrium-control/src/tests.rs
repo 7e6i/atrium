@@ -254,6 +254,22 @@ async fn enrollment_token(admin: &mut Http) -> String {
     body["token"].as_str().expect("enrollment token").to_string()
 }
 
+async fn set_node_owner(admin: &mut Http, id: &str, owner: &str) {
+    let (status, listed) = admin.get("/api/nodes").await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let mut desired = listed["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == id)
+        .unwrap()["desired"]
+        .clone();
+    desired["owner"] = json!(owner);
+    let (status, updated) = admin.put(&format!("/api/nodes/{id}"), desired).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["node"]["desired"]["owner"], owner);
+}
+
 #[tokio::test]
 async fn auth_me_reports_database_unavailable_instead_of_logging_out() {
     let mut server = spawn_control("http://127.0.0.1:1").await;
@@ -1243,6 +1259,7 @@ async fn node_upgrade_request_is_owner_or_admin_and_stored() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
+    set_node_owner(&mut http, "bob-node", "bob").await;
 
     let (code, updated) = http
         .post("/api/nodes/dev1/upgrade", json!({"channel": "dev"}))
@@ -1343,6 +1360,7 @@ async fn edge_toggle_is_admin_only_and_admins_can_restart_any_node() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
+    set_node_owner(&mut alice, "bob-node", "bob").await;
 
     // Admin can toggle Edge on another user's node and preserve its storage.
     let (code, edge) = alice
@@ -1496,6 +1514,9 @@ async fn map_groups_locations_redacts_others_and_reports_latency() {
             )
             .await;
         assert_eq!(code, StatusCode::OK, "{body}");
+        if owner != "alice" {
+            set_node_owner(&mut admin, id, owner).await;
+        }
         node_tokens.insert(id.to_string(), body["node_token"].as_str().unwrap().to_string());
     }
     let alice_token = node_tokens["alice-coord"].clone();

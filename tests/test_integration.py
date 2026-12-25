@@ -123,7 +123,11 @@ def test_control_quota_uses_repository_bytes(stack):
     cookie = control_login(stack)
     mesh_status, mesh_body = control_request(stack, "GET", "/api/mesh", cookie=cookie)
     _check(mesh_status, mesh_body, "read mesh config")
-    join_token = mesh_body["mesh"]["join_token"]
+    invite_status, invite_body = control_request(
+        stack, "POST", "/api/enrollment-tokens", {}, cookie=cookie
+    )
+    _check(invite_status, invite_body, "mint enrollment token")
+    join_token = invite_body["token"]
 
     defaults = {
         "node_id": "dev-alice",
@@ -156,6 +160,12 @@ def test_control_quota_uses_repository_bytes(stack):
         },
     )
     _check(status, body, "register node")
+    desired = body["desired"]
+    desired["owner"] = "alice"
+    status, body = control_request(
+        stack, "PUT", "/api/nodes/dev-alice", desired, cookie=cookie
+    )
+    _check(status, body, "assign node owner")
 
     # The catalog attributes repository bytes to the owner.
     status, body = http_json(
