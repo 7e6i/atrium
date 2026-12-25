@@ -513,18 +513,19 @@ async fn portal_lists_and_downloads_without_a_node() {
 
     // A member cannot browse another owner's tree or upload to it (no
     // permission leak), but their first upload creates their own repository.
-    let (code, created) = http
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password456", "role": "member"}),
-        )
+    let (code, invite) = http
+        .post("/api/invites", json!({"role": "member"}))
         .await;
-    assert_eq!(code, 200, "{created}");
+    assert_eq!(code, 200, "{invite}");
+    let token = invite["invite"]["token"]
+        .as_str()
+        .expect("invite token")
+        .to_string();
     let mut bob = Http::new(&control);
     let (code, body) = bob
         .post(
-            "/api/auth/login",
-            json!({"username": "bob", "password": "password456"}),
+            "/api/auth/register",
+            json!({"username": "bob", "password": "password456", "invite_code": token}),
         )
         .await;
     assert_eq!(code, 200, "{body}");

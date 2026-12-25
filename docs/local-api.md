@@ -25,8 +25,10 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 | GET/POST | `/api/mesh/join` | Validate a join token and return the public mesh config |
 | GET/PUT | `/api/mesh`, GET `/api/mesh/status` | Mesh settings, warnings, auth, metadata status |
 | GET/POST/DELETE | `/api/mesh/nodes`, `/api/mesh/nodes/{id}` | Node directory entries |
-| GET/POST/DELETE | `/api/users`, `/api/users/{name}` | Admin user management |
+| GET/DELETE | `/api/users`, `/api/users/{name}` | Admin user listing/removal |
 | PUT | `/api/users/{name}` | Admin-only: change a user role (`{"role":"admin"|"member"}`); cannot demote the last administrator |
+| GET/POST/DELETE | `/api/invites`, `/api/invites/{token}` | Admin-only: list/create/revoke single-use account invite codes |
+| POST | `/api/auth/register` | Create an account using an admin-issued invite code |
 | GET | `/api/storage/summary` | Nodes, repository count/bytes, quota, warnings |
 | GET | `/api/quota` | Quota accounts; `/api/quota/device/{id}` is used by nodes |
 

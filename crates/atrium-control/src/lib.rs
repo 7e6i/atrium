@@ -211,10 +211,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/mesh/nodes/:node_id",
             delete(mesh::delete_mesh_node_handler),
         )
-        .route(
-            "/api/users",
-            get(auth::list_users_handler).post(auth::create_user_handler),
-        )
+        .route("/api/users", get(auth::list_users_handler))
         .route(
             "/api/users/:username",
             delete(auth::delete_user_handler).put(auth::update_user_role_handler),

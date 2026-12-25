@@ -24,9 +24,6 @@ const rqliteError = ref('')
 const rqliteBusy = ref('')
 const edgeNodes = ref<any[]>([])
 const edgeBusy = ref('')
-const addUserOpen = ref(false)
-const userError = ref('')
-const newUser = reactive({ username: '', password: '', confirm: '' })
 const ingress = reactive({
   mode: 'none',
   hostname: '',
@@ -132,50 +129,6 @@ async function revokeInvite(token: string) {
 function formatExpiry(ts: number): string {
   if (!ts) return 'unknown'
   return new Date(ts * 1000).toLocaleString()
-}
-
-function openAddUser() {
-  userError.value = ''
-  newUser.username = ''
-  newUser.password = ''
-  newUser.confirm = ''
-  addUserOpen.value = true
-}
-
-function closeAddUser() {
-  if (userBusy.value) return
-  addUserOpen.value = false
-  userError.value = ''
-}
-
-async function createUser() {
-  userError.value = ''
-  if (newUser.password.length < 8) {
-    userError.value = 'Password must be at least 8 characters.'
-    return
-  }
-  if (newUser.password !== newUser.confirm) {
-    userError.value = 'Passwords do not match.'
-    return
-  }
-  userBusy.value = true
-  try {
-    await api.createUser({
-      username: newUser.username.trim(),
-      password: newUser.password,
-      role: 'member',
-    })
-    addUserOpen.value = false
-    notice.value = `Added user ${newUser.username.trim()}.`
-    newUser.username = ''
-    newUser.password = ''
-    newUser.confirm = ''
-    await refresh()
-  } catch (err: any) {
-    userError.value = err.message
-  } finally {
-    userBusy.value = false
-  }
 }
 
 function roleName(role: string): string {
@@ -338,9 +291,8 @@ onMounted(() => {
       <div class="card-head">
         <div>
           <h2 class="card-title">Users</h2>
-          <p class="card-desc">Accounts that own nodes and volumes. Administrators can change roles.</p>
+          <p class="card-desc">Accounts that own nodes and volumes. New users join by creating an account with an invite code; administrators can change roles.</p>
         </div>
-        <button class="btn btn-primary" type="button" @click="openAddUser">+ Add user</button>
       </div>
       <div v-if="loading" class="empty-state">Loading users…</div>
       <div v-else-if="users.length === 0" class="empty-state">No users yet.</div>
@@ -406,39 +358,6 @@ onMounted(() => {
         </div>
       </div>
     </section>
-
-    <div v-if="addUserOpen" class="modal-backdrop" @click.self="closeAddUser">
-      <div class="modal">
-        <div class="modal-head">
-          <h2 class="card-title">Add user</h2>
-          <button class="btn" type="button" :disabled="userBusy" @click="closeAddUser">Close</button>
-        </div>
-        <form @submit.prevent="createUser">
-          <div class="modal-body">
-            <div v-if="userError" class="banner bad">{{ userError }}</div>
-            <div class="field">
-              <label for="new-user-name">Username</label>
-              <input id="new-user-name" v-model.trim="newUser.username" type="text" autocomplete="username" required />
-            </div>
-            <div class="field">
-              <label for="new-user-password">Password</label>
-              <input id="new-user-password" v-model="newUser.password" type="password" autocomplete="new-password" minlength="8" required />
-              <span class="hint">At least 8 characters. The encryption key is managed automatically from this password.</span>
-            </div>
-            <div class="field">
-              <label for="new-user-confirm">Repeat password</label>
-              <input id="new-user-confirm" v-model="newUser.confirm" type="password" autocomplete="new-password" minlength="8" required />
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button class="btn" type="button" :disabled="userBusy" @click="closeAddUser">Cancel</button>
-            <button class="btn btn-primary" type="submit" :disabled="userBusy || !newUser.username">
-              {{ userBusy ? 'Adding…' : 'Add user' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
 
     <section class="card">
       <div class="card-head">

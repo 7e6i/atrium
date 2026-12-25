@@ -224,6 +224,30 @@ async fn setup_admin(http: &mut Http, username: &str, password: &str) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Create an invite as the given admin and register a new member with it.
+async fn create_member(admin: &mut Http, username: &str, password: &str) {
+    let (status, body) = admin
+        .post("/api/invites", json!({"role": "member"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["invite"]["token"]
+        .as_str()
+        .expect("invite token")
+        .to_string();
+    let mut invitee = Http::new(&admin.base);
+    let (status, body) = invitee
+        .post(
+            "/api/auth/register",
+            json!({
+                "username": username,
+                "password": password,
+                "invite_code": token,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test]
 async fn auth_me_reports_database_unavailable_instead_of_logging_out() {
     let mut server = spawn_control("http://127.0.0.1:1").await;
@@ -272,13 +296,7 @@ async fn auth_setup_login_logout_and_roles() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (status, body) = http
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    create_member(&mut http, "bob", "password123").await;
     let (_, users) = http.get("/api/users").await;
     assert_eq!(users["users"], json!(["alice", "bob"]));
     assert_eq!(users["roles"]["alice"], "admin");
@@ -310,6 +328,8 @@ async fn auth_setup_login_logout_and_roles() {
             json!({"username": "eve", "password": "password123"}),
         )
         .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _) = http.post("/api/invites", json!({"role": "member"})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     http.post("/api/auth/logout", json!({})).await;
@@ -492,13 +512,7 @@ async fn only_the_owner_can_remove_a_node() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut alice = Http::new(&server.base);
     setup_admin(&mut alice, "alice", "password123").await;
-    let (code, _) = alice
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK);
+    create_member(&mut alice, "bob", "password123").await;
     let (_, mesh) = alice.get("/api/mesh").await;
     let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
     let defaults = json!({
@@ -723,13 +737,7 @@ async fn repos_catalog_requires_session_and_filters_owners() {
     assert_eq!(code, StatusCode::OK, "{body}");
     assert_eq!(body["repos"].as_array().unwrap().len(), 2);
 
-    let (code, body) = http
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut http, "bob", "password123").await;
     http.post("/api/auth/logout", json!({})).await;
     let (code, _) = http
         .post(
@@ -808,13 +816,7 @@ async fn repo_reads_are_automatically_unlocked_by_password() {
     assert_eq!(key_status["unlocked"], true, "{key_status}");
 
     // New accounts get a password-managed key automatically too.
-    let (code, body) = http
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut http, "bob", "password123").await;
     http.post("/api/auth/logout", json!({})).await;
     let (code, body) = http
         .post(
@@ -1213,13 +1215,7 @@ async fn node_upgrade_request_is_owner_or_admin_and_stored() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
-    let (code, body) = http
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut http, "bob", "password123").await;
     let defaults = json!({
         "node_id": "bob-node", "owner": "bob", "location": "loc-b",
         "storage_dir": "/tmp/bob-node", "quota_bytes": 100000,
@@ -1305,13 +1301,7 @@ async fn edge_toggle_is_admin_only_and_admins_can_restart_any_node() {
     setup_admin(&mut alice, "alice", "password123").await;
     let (_, mesh) = alice.get("/api/mesh").await;
     let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
-    let (code, body) = alice
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut alice, "bob", "password123").await;
 
     let defaults = |id: &str, owner: &str| {
         json!({
@@ -1414,13 +1404,7 @@ async fn map_groups_locations_redacts_others_and_reports_latency() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut admin = Http::new(&server.base);
     setup_admin(&mut admin, "alice", "password123").await;
-    let (code, body) = admin
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut admin, "bob", "password123").await;
     let (_, mesh) = admin.get("/api/mesh").await;
     let join_token = mesh["mesh"]["join_token"].as_str().unwrap().to_string();
 
@@ -1880,13 +1864,7 @@ async fn user_roles_lists_and_changes_are_admin_only_and_keep_an_admin() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut alice = Http::new(&server.base);
     setup_admin(&mut alice, "alice", "password123").await;
-    let (code, body) = alice
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
+    create_member(&mut alice, "bob", "password123").await;
 
     let (_, users) = alice.get("/api/users").await;
     assert_eq!(users["roles"]["alice"], "admin");
@@ -2018,13 +1996,7 @@ async fn component_heartbeats_registry_visibility_and_commands() {
     );
 
     // Other users do not see components owned by Alice, and cannot queue commands.
-    let (status, body) = admin
-        .post(
-            "/api/users",
-            json!({"username": "bob", "password": "password123", "role": "member"}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    create_member(&mut admin, "bob", "password123").await;
     let mut member = Http::new(&server.base);
     let (status, body) = member
         .post(

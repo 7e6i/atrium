@@ -161,7 +161,6 @@ export const api = {
   createInvite: (body: unknown) => post('/api/invites', body),
   deleteInvite: (token: string) =>
     request(`/api/invites/${encodeURIComponent(token)}`, { method: 'DELETE' }),
-  createUser: (body: unknown) => post('/api/users', body),
   updateUserRole: (username: string, role: string) =>
     request(`/api/users/${encodeURIComponent(username)}`, {
       method: 'PUT',

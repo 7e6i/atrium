@@ -45,7 +45,7 @@ const title = computed(() => {
 })
 const subtitle = computed(() => {
   if (isSetup.value) {
-    return 'No accounts exist on this mesh yet. Create the first administrator account; you can add users and invite codes later from the Server tab.'
+    return 'No accounts exist on this mesh yet. Create the first administrator account; you can create invite codes later from the Server tab.'
   }
   if (loginMode.value === 'register') {
     return 'Enter an invite code from a mesh administrator to create your account.'

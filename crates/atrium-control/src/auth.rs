@@ -532,66 +532,6 @@ pub async fn list_users_handler(
     Ok(Json(json!({"users": names, "roles": roles})))
 }
 
-pub async fn create_user_handler(
-    State(state): State<std::sync::Arc<AppState>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    require_admin(&state, &headers)?;
-    if !local_auth_enabled() {
-        return Err(ApiError::forbidden(
-            "Local password accounts are disabled by the auth configuration.",
-        ));
-    }
-    let username = validate_username(body["username"].as_str().unwrap_or(""))?;
-    let password = body["password"].as_str().unwrap_or("");
-    if password.chars().count() < 8 {
-        return Err(ApiError::new(
-            422,
-            "Password must be at least 8 characters.",
-        ));
-    }
-    let role = body["role"]
-        .as_str()
-        .unwrap_or("member")
-        .trim()
-        .to_lowercase();
-    if role != "admin" && role != "member" {
-        return Err(ApiError::bad_request("Role must be 'admin' or 'member'."));
-    }
-    if get_user(&state, &username).is_some() {
-        return Err(ApiError::conflict("User already exists."));
-    }
-    let salt = random_bytes(16);
-    let hash = hash_password(password, &salt, PBKDF2_ITERATIONS);
-    state
-        .db
-        .execute(
-            "INSERT INTO users(username, salt, hash, iterations, role, provider) VALUES(?1,?2,?3,?4,?5,?6)",
-            &[
-                json!(username),
-                json!(hex::encode(salt)),
-                json!(hash),
-                json!(PBKDF2_ITERATIONS),
-                json!(role),
-                json!("local"),
-            ],
-        )
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    if !state.zero_trust {
-        let login_key = crate::keys::ensure_local_key(&state, &username, password)?;
-        crate::keys::sync_key_to_owner_nodes(
-            &state,
-            &username,
-            &login_key.key_id,
-            &login_key.key,
-        );
-    }
-    Ok(Json(
-        json!({"ok": true, "username": username, "role": role}),
-    ))
-}
-
 pub async fn update_user_role_handler(
     State(state): State<std::sync::Arc<AppState>>,
     headers: HeaderMap,
