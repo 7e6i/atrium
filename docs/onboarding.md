@@ -50,6 +50,23 @@ Setup configures the client with that server URL and starts the local client
 UI/GUI. It does **not** need an owner name yet; the first sign-in or account
 setup binds the client to the mesh account.
 
+### macOS and Windows
+
+The same two-step flow applies on the other platforms:
+
+```sh
+# macOS
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/scripts/install-macos.sh | bash
+sudo ~/.local/bin/atrium setup
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
+# Then from an elevated PowerShell:
+& "$env:LOCALAPPDATA\atrium\bin\atrium.exe" setup
+```
+
 ## 3. First run: create the administrator account
 
 Open the client UI (`http://127.0.0.1:7360`) or the GUI launcher. The client

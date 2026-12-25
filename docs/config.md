@@ -106,13 +106,21 @@ and usage.
 
 ## Service scope
 
-Linux, macOS and Windows use system services at boot. On Linux the curl
-installer only stages the binary without sudo; `sudo /path/to/atrium setup`
-configures components and installs system services. `atrium components
-enable|disable|restart` touch services and require sudo/Administrator
-elevation, failing cleanly before changing anything if run without it. When run
-via sudo, setup uses `SUDO_USER` to keep configuration, binaries and data in
-your home directory and fix their ownership.
+Linux, macOS and Windows use system services at boot. Install scripts only
+stage the binary without privileges; the explicit setup command configures
+components and installs services:
+
+- Linux: `sudo ~/.local/bin/atrium setup` -> systemd units in
+  `/etc/systemd/system`.
+- macOS: `sudo ~/.local/bin/atrium setup` -> LaunchDaemons in
+  `/Library/LaunchDaemons`.
+- Windows: elevated `atrium.exe setup` -> `AtriumNode` Windows service and
+  `%ProgramData%\atrium` configs.
+
+`atrium components enable|disable|restart` touch services and require
+sudo/Administrator elevation, failing cleanly before changing anything if run
+without it. On Unix, sudo setup uses `SUDO_USER` to keep configuration,
+binaries and data in your home directory and fix their ownership.
 
 ## Changing settings later
 

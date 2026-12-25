@@ -21,14 +21,24 @@ curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
 sudo ~/.local/bin/atrium setup
 ```
 
-**Windows** (PowerShell as Administrator) — joins an existing mesh
+**macOS**
+
+```bash
+# 1) Install the binary (no sudo)
+curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/scripts/install-macos.sh | bash
+
+# 2) Configure components and install system LaunchDaemons (sudo required)
+sudo ~/.local/bin/atrium setup
+```
+
+**Windows** (PowerShell; no Administrator required for the binary install)
 
 ```powershell
-$env:ATRIUM_CONTROL_URL = "http://<mesh-host>:8080"
-$env:ATRIUM_JOIN_TOKEN  = "amj_..."
-$env:ATRIUM_OWNER       = "alice"
-$env:ATRIUM_LOCATION    = "desktop"
+# 1) Install the binary
 irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
+
+# 2) From an elevated PowerShell, configure components and install the service
+& "$env:LOCALAPPDATA\atrium\bin\atrium.exe" setup
 ```
 
 On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
@@ -45,15 +55,17 @@ On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
   `--components server,storage` select them; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-The Linux installer only downloads/stages `~/.local/bin/atrium` and never
-needs sudo. The explicit `sudo /path/to/atrium setup` step writes component
-configs as you (via `SUDO_USER`) and installs system-wide systemd units in
-`/etc/systemd/system` running as you via `User=`. Component commands that
-manage services (`sudo atrium components enable|disable|restart ...`) also
-require sudo and fail cleanly without changing files if run without it. On
-Windows the installer requires an elevated PowerShell. The selection is
-persisted in `~/.config/atrium/components.json`. Add or remove components
-later (all with sudo on Linux):
+The install scripts only stage the binary without privileges: `install.sh`
+(Linux), `scripts/install-macos.sh` (macOS), `install.ps1` (Windows). The
+explicit `sudo /path/to/atrium setup` step (or elevated `atrium.exe setup` on
+Windows) writes component configs as you via `SUDO_USER` and installs system
+services: systemd units on Linux, LaunchDaemons on macOS, and the
+`AtriumNode` Windows service. Component commands that manage services
+(`sudo atrium components enable|disable|restart ...`, or elevated on Windows)
+also require elevation and fail cleanly without changing files when run
+without it. The selection is persisted in
+`~/.config/atrium/components.json` (`%ProgramData%\atrium\components.json` on
+Windows). Add or remove components later:
 
 ```bash
 atrium components status
@@ -69,7 +81,9 @@ See [`docs/components.md`](docs/components.md) for what each component does and 
 
 Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
 
-macOS install/service setup: `scripts/install-macos.sh` (launchd LaunchDaemons).
+macOS uses `scripts/install-macos.sh` for the binary and
+`sudo ~/.local/bin/atrium setup` for LaunchDaemons. Windows uses `install.ps1`
+for the binary and an elevated `atrium.exe setup` for the Windows service.
 
 Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
 
