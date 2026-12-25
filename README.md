@@ -41,11 +41,14 @@ On Linux the installer offers independent components:
   `--server` / `--components server,storage`; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-On Linux the installer writes per-user systemd units in
-`~/.config/systemd/user` (no sudo needed) and persists the selection in
-`~/.config/atrium/components.json`. Enable lingering
-(`loginctl enable-linger <user>`) so services run after you log out. Add or
-remove components later:
+On Linux the installer writes **system-wide** systemd units in
+`/etc/systemd/system` by default, running as you via `User=`, and prompts for
+sudo before installing. If you cancel the sudo prompt / it cannot authenticate,
+it falls back to per-user units in `~/.config/systemd/user` and enables linger
+so they run after logout. Use `--user-services` to opt into per-user units, or
+re-run with `--system-services` later to migrate user units to system services.
+The selection is persisted in `~/.config/atrium/components.json`. Add or remove
+components later:
 
 ```bash
 atrium components status

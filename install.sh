@@ -11,6 +11,9 @@
 # flags --client/--no-client, --storage/--no-storage, --server/--no-server.
 # Components can be added/removed later with `atrium components enable|disable`.
 # Non-interactive preset: `--preset server|client|custom`.
+# Linux defaults to systemd system units; `--user-services` opts out, and
+# skipping the sudo prompt also falls back to user units. Re-run with
+# `--system-services` to migrate to system services.
 #
 #   First server (bootstrap mesh admin):
 #     curl -fsSL .../install.sh | sh -s -- --server --no-client --owner <account>
@@ -34,6 +37,7 @@ LOCATION="${ATRIUM_LOCATION:-}"
 EDGE_BIND="${ATRIUM_EDGE_BIND:-}"
 COMPONENTS="${ATRIUM_COMPONENTS:-}"
 PRESET="${ATRIUM_PRESET:-}"
+SERVICE_SCOPE="${ATRIUM_SERVICE_SCOPE:-}"
 FLAG_CLIENT=""
 FLAG_STORAGE=""
 FLAG_SERVER=""
@@ -58,6 +62,12 @@ while [ $# -gt 0 ]; do
     --preset)
       [ $# -gt 0 ] || { printf 'error: --preset needs a value\n' >&2; exit 1; }
       PRESET="$1"; shift ;;
+    --system-services|--system) SERVICE_SCOPE=system ;;
+    --user-services|--user) SERVICE_SCOPE=user ;;
+    --service-scope=*) SERVICE_SCOPE="${arg#--service-scope=}" ;;
+    --service-scope)
+      [ $# -gt 0 ] || { printf 'error: --service-scope needs a value\n' >&2; exit 1; }
+      SERVICE_SCOPE="$1"; shift ;;
     --client) FLAG_CLIENT=1 ;;
     --no-client) FLAG_CLIENT=0 ;;
     --storage) FLAG_STORAGE=1 ;;
@@ -157,6 +167,40 @@ elif ( : </dev/tty ) 2>/dev/null && ( : >/dev/tty ) 2>/dev/null; then
   HAVE_TTY=1
 else
   HAVE_TTY=0
+fi
+
+# Service scope: system-wide units are the default on Linux. If sudo cannot
+# authenticate (Esc/Ctrl-C or no TTY), continue with explicit per-user units.
+if [ "$(uname -s)" = "Linux" ]; then
+  [ -n "$SERVICE_SCOPE" ] || SERVICE_SCOPE="system"
+  case "$(printf '%s' "$SERVICE_SCOPE" | tr 'A-Z' 'a-z')" in
+    system|user) SERVICE_SCOPE="$(printf '%s' "$SERVICE_SCOPE" | tr 'A-Z' 'a-z')" ;;
+    *) die "unknown service scope '$SERVICE_SCOPE' (expected system or user)" ;;
+  esac
+  if [ "$SERVICE_SCOPE" = "system" ] && [ "$(id -u)" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1; then
+      if [ "$HAVE_TTY" -eq 1 ]; then
+        if ! sudo -v; then
+          log "Could not authenticate sudo; continuing with per-user services."
+          log "Re-run the installer with --system-services later to move to system services."
+          SERVICE_SCOPE="user"
+        fi
+      elif ! sudo -n true 2>/dev/null; then
+        log "warning: sudo is unavailable; using per-user services for this install."
+        log "Re-run with --system-services to move to system services."
+        SERVICE_SCOPE="user"
+      fi
+    else
+      log "warning: sudo is not installed; using per-user services for this install."
+      SERVICE_SCOPE="user"
+    fi
+  fi
+  if [ "$SERVICE_SCOPE" = "user" ] && command -v loginctl >/dev/null 2>&1; then
+    loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
+  fi
+  ATRIUM_SERVICE_SCOPE="$SERVICE_SCOPE"
+  export ATRIUM_SERVICE_SCOPE
+  log "Service scope: $SERVICE_SCOPE ($( [ "$SERVICE_SCOPE" = system ] && printf 'systemd system units in /etc/systemd/system' || printf 'user units in ~/.config/systemd/user' ))"
 fi
 
 wait_url() {

@@ -1166,7 +1166,7 @@ pub fn list_node_views_for_user(
             .as_str()
             .unwrap_or("default")
             .to_string();
-        if user.role == "admin" || owner == user.username {
+        if owner == user.username {
             items.push((real_id.clone(), node_view(node)));
         } else {
             hidden_id += 1;

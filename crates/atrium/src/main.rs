@@ -79,7 +79,11 @@ enum Cmd {
     Upgrade(upgrade::UpgradeArgs),
     /// Run as the Windows service supervisor (installed by install.ps1).
     #[command(hide = true)]
-    Service,
+    Service {
+        /// Run as a per-user supervisor process (scheduled task / user services).
+        #[arg(long)]
+        user: bool,
+    },
 }
 
 fn with_prog(extra: Vec<OsString>) -> Vec<OsString> {
@@ -177,6 +181,6 @@ async fn main() -> Result<()> {
         Some(Cmd::Control { args }) => atrium_control::run_with_args(with_prog(args)).await,
         Some(Cmd::Edge { args }) => atrium_control::edge::run_with_args(with_prog(args)).await,
         Some(Cmd::Upgrade(args)) => upgrade::run(args).await,
-        Some(Cmd::Service) => service::run(),
+        Some(Cmd::Service { user }) => service::run(user),
     }
 }

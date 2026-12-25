@@ -8,7 +8,7 @@
 //! them without reinstalling the service.
 
 #[cfg(not(windows))]
-pub fn run() -> anyhow::Result<()> {
+pub fn run(_user_mode: bool) -> anyhow::Result<()> {
     anyhow::bail!("`atrium service` is only supported on Windows")
 }
 
@@ -116,9 +116,13 @@ mod imp {
 
     define_windows_service!(ffi_service_main, service_main);
 
-    pub fn run() -> anyhow::Result<()> {
-        service_dispatcher::start(SERVICE_NAME, ffi_service_main)
-            .map_err(|err| anyhow::anyhow!("start Windows service dispatcher: {err}"))
+    pub fn run(user_mode: bool) -> anyhow::Result<()> {
+        if user_mode {
+            run_user()
+        } else {
+            service_dispatcher::start(SERVICE_NAME, ffi_service_main)
+                .map_err(|err| anyhow::anyhow!("start Windows service dispatcher: {err}"))
+        }
     }
 
     fn install_dir() -> PathBuf {
@@ -171,7 +175,7 @@ mod imp {
         }
     }
 
-    fn run_service() -> anyhow::Result<()> {
+    fn load_service_context() -> anyhow::Result<(PathBuf, PathBuf, ServiceConfig)> {
         let base = install_dir();
         let config_path = base.join("service.json");
         let raw = fs::read_to_string(&config_path)
@@ -179,32 +183,15 @@ mod imp {
         let config: ServiceConfig = serde_json::from_str(&raw).context("parse service.json")?;
         let log_dir = config
             .log_dir
+            .clone()
             .map(PathBuf::from)
             .unwrap_or_else(|| base.join("logs"));
         fs::create_dir_all(&log_dir)
             .with_context(|| format!("create {}", log_dir.display()))?;
+        Ok((base, log_dir, config))
+    }
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_handler = stop.clone();
-        let status_handle = service_control_handler::register(SERVICE_NAME, move |event| {
-            match event {
-                ServiceControl::Stop | ServiceControl::Shutdown => {
-                    stop_handler.store(true, Ordering::SeqCst);
-                    ServiceControlHandlerResult::NoError
-                }
-                ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
-                _ => ServiceControlHandlerResult::NotImplemented,
-            }
-        })
-        .map_err(|err| anyhow::anyhow!("register service handler: {err}"))?;
-
-        status_handle
-            .set_service_status(status(
-                ServiceState::Running,
-                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
-            ))
-            .map_err(|err| anyhow::anyhow!("report running status: {err}"))?;
-
+    fn build_managed(config: ServiceConfig) -> Vec<Managed> {
         let mut managed = Vec::new();
         if !config.children.is_empty() {
             for spec in config.children {
@@ -242,10 +229,13 @@ mod imp {
                 });
             }
         }
+        managed
+    }
 
+    fn supervise_loop(base: &Path, log_dir: &Path, managed: &mut Vec<Managed>, stop: &AtomicBool) {
         while !stop.load(Ordering::SeqCst) {
-            let components = read_components(&base, &log_dir);
-            for entry in &mut managed {
+            let components = read_components(base, log_dir);
+            for entry in managed.iter_mut() {
                 let allowed = entry
                     .component
                     .as_deref()
@@ -255,24 +245,24 @@ mod imp {
                     if let Some(mut child) = entry.child.take() {
                         let _ = child.kill();
                         let _ = child.wait();
-                        log_line(&log_dir, &format!("{} stopped (component disabled)", entry.name));
+                        log_line(log_dir, &format!("{} stopped (component disabled)", entry.name));
                     }
                     entry.disabled = true;
                     continue;
                 }
                 if entry.disabled {
                     entry.disabled = false;
-                    log_line(&log_dir, &format!("{} enabled", entry.name));
+                    log_line(log_dir, &format!("{} enabled", entry.name));
                 }
                 let exited = match entry.child.as_mut() {
                     Some(child) => match child.try_wait() {
                         Ok(Some(st)) => {
-                            log_line(&log_dir, &format!("{} exited ({st}); restarting", entry.name));
+                            log_line(log_dir, &format!("{} exited ({st}); restarting", entry.name));
                             true
                         }
                         Ok(None) => false,
                         Err(err) => {
-                            log_line(&log_dir, &format!("{} wait error: {err}", entry.name));
+                            log_line(log_dir, &format!("{} wait error: {err}", entry.name));
                             true
                         }
                     },
@@ -291,30 +281,65 @@ mod imp {
                     }
                 }
                 entry.last_start = Some(Instant::now());
-                match spawn_child(entry, &log_dir) {
+                match spawn_child(entry, log_dir) {
                     Ok(child) => {
                         entry.child = Some(child);
-                        log_line(&log_dir, &format!("{} started", entry.name));
+                        log_line(log_dir, &format!("{} started", entry.name));
                     }
                     Err(err) => {
-                        log_line(&log_dir, &format!("{} start failed: {err:#}", entry.name));
+                        log_line(log_dir, &format!("{} start failed: {err:#}", entry.name));
                     }
                 }
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-
-        for entry in &mut managed {
+        for entry in managed.iter_mut() {
             if let Some(mut child) = entry.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
         }
+    }
+
+    fn run_service() -> anyhow::Result<()> {
+        let (base, log_dir, config) = load_service_context()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_handler = stop.clone();
+        let status_handle = service_control_handler::register(SERVICE_NAME, move |event| {
+            match event {
+                ServiceControl::Stop | ServiceControl::Shutdown => {
+                    stop_handler.store(true, Ordering::SeqCst);
+                    ServiceControlHandlerResult::NoError
+                }
+                ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+                _ => ServiceControlHandlerResult::NotImplemented,
+            }
+        })
+        .map_err(|err| anyhow::anyhow!("register service handler: {err}"))?;
+
+        status_handle
+            .set_service_status(status(
+                ServiceState::Running,
+                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            ))
+            .map_err(|err| anyhow::anyhow!("report running status: {err}"))?;
+
+        let mut managed = build_managed(config);
+        supervise_loop(&base, &log_dir, &mut managed, &stop);
         let _ = status_handle.set_service_status(status(
             ServiceState::Stopped,
             ServiceControlAccept::empty(),
         ));
         log_line(&log_dir, "service stopped");
+        Ok(())
+    }
+
+    fn run_user() -> anyhow::Result<()> {
+        let (base, log_dir, config) = load_service_context()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        log_line(&log_dir, "user supervisor started");
+        let mut managed = build_managed(config);
+        supervise_loop(&base, &log_dir, &mut managed, &stop);
         Ok(())
     }
 

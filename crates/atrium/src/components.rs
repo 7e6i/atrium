@@ -390,17 +390,6 @@ fn user_systemd_available() -> bool {
             .unwrap_or(false)
 }
 
-fn sudo_nopass() -> bool {
-    !is_root()
-        && Command::new("sudo")
-            .args(["-n", "true"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-}
-
 fn sanitize_user_unit(content: &str) -> String {
     let mut out = String::new();
     for line in content.lines() {
@@ -429,27 +418,43 @@ fn run_user_systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Install/update a component unit. Existing user units stay user units;
-/// otherwise system units are used when root/sudo/system preference is
-/// available, falling back to user units in an ordinary user session.
+/// Install/update a component unit.
+///
+/// Linux defaults to system-wide units in `/etc/systemd/system` (running as
+/// the invoking user via `User=`). Set `ATRIUM_SERVICE_SCOPE=user` (installer
+/// `--user-services`) to use `~/.config/systemd/user` instead. Switching a
+/// component from user scope to system scope disables/removes the old user
+/// unit before installing the system unit.
+fn service_scope_is_user() -> bool {
+    if let Ok(scope) = std::env::var("ATRIUM_SERVICE_SCOPE") {
+        let scope = scope.trim().to_ascii_lowercase();
+        if scope == "user" {
+            return true;
+        }
+        if scope == "system" {
+            return false;
+        }
+    }
+    // Backward-compatible explicit opt-out from older installs.
+    if let Ok(value) = std::env::var("ATRIUM_SYSTEM_UNITS") {
+        if matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 fn install_system_unit(name: &str, content: &str) -> Result<bool> {
     if !cfg!(target_os = "linux") || systemd_no_service() {
         return Ok(false);
     }
+    let unit = format!("{name}.service");
     let user_path = user_unit_path(name);
     let sys_path = system_unit_path(name);
-    let prefer_system = matches!(
-        std::env::var("ATRIUM_SYSTEM_UNITS")
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase()
-            .as_str(),
-        "1" | "true" | "yes" | "on"
-    ) || is_root()
-        || sudo_nopass();
-    let manage_user = user_path.is_file()
-        || (!prefer_system && !sys_path.is_file() && user_systemd_available());
-    if manage_user {
+    if service_scope_is_user() {
         if !user_systemd_available() {
             if systemd_available() {
                 bail!("systemd user manager is unavailable for {}", user_path.display());
@@ -463,13 +468,22 @@ fn install_system_unit(name: &str, content: &str) -> Result<bool> {
         std::fs::write(&tmp, sanitize_user_unit(content))?;
         std::fs::rename(&tmp, &user_path)?;
         run_user_systemctl(&["daemon-reload"])?;
-        let unit = format!("{name}.service");
         run_user_systemctl(&["enable", &unit])?;
         run_user_systemctl(&["restart", &unit])?;
         return Ok(true);
     }
     if !systemd_available() {
         return Ok(false);
+    }
+    // Migrate a previous user-scope install to a system unit.
+    if user_path.is_file() {
+        let _ = Command::new("systemctl")
+            .args(["--user", "disable", "--now", &unit])
+            .status();
+        let _ = std::fs::remove_file(&user_path);
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
     }
     let tmp = std::env::temp_dir().join(format!("atrium-{name}.service.{}", std::process::id()));
     std::fs::write(&tmp, content)?;
@@ -479,7 +493,6 @@ fn install_system_unit(name: &str, content: &str) -> Result<bool> {
     let _ = std::fs::remove_file(&tmp);
     res?;
     run_root("systemctl", &["daemon-reload"])?;
-    let unit = format!("{name}.service");
     run_root("systemctl", &["enable", &unit])?;
     run_root("systemctl", &["restart", &unit])?;
     Ok(true)

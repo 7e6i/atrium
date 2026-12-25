@@ -20,7 +20,8 @@ where to change them later.
 | `~/.local/share/atrium/rqlite-dev` | Development metadata database. |
 | `~/Atrium`, `~/Atrium-dev` | Default client sync folders (production / dev). |
 | `~/atrium-data`, `~/atrium-data-dev` | Default storage volume directories (production / dev). |
-| `~/.config/systemd/user/atrium-*.service` | Linux user service units. |
+| `/etc/systemd/system/atrium-*.service` | Linux system service units (default). |
+| `~/.config/systemd/user/atrium-*.service` | Optional per-user Linux service units (`--user-services`). |
 
 ### Windows
 
@@ -103,6 +104,16 @@ documentation:
 Some internal JSON/API field names retain the historical `quota_bytes` /
 `/api/quota` names for compatibility; those fields represent storage capacity
 and usage.
+
+## Service scope
+
+Linux, macOS and Windows default to system services at boot. The installer
+prompts for sudo/admin elevation first; if you cancel it or lack privileges it
+falls back to per-user services. Use `--system-services` / `--user-services`
+(Linux/macOS), `--service-scope=system|user`, `ATRIUM_SERVICE_SCOPE=system|user`,
+or on Windows `-UserServices` / `ATRIUM_SERVICE_SCOPE=system` to choose.
+Re-running the installer with system scope migrates existing user units/agents
+to system services.
 
 ## Changing settings later
 

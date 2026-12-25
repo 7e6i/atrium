@@ -73,9 +73,11 @@ account does not give access to anyone else’s data key.
   restart/upgrade their own components.
 - **Administrators** get the **Server** tab in the GUI: users, invite codes,
   mesh/ingress settings, join token, rqlite membership, edge resolver and
-  mesh-wide node/component overview. Administrators can also see and manage
-  all nodes (including other owners’ nodes) for operation/recovery, but still
-  cannot decrypt another owner’s files because keys stay on clients.
+  mesh-wide node/component overview. Administrators can see all nodes and
+  their capacity/status and use operational controls (restart/upgrade/edge),
+  while other owners’ private hostnames, filesystem paths and map positions
+  remain redacted. Administrators still cannot decrypt another owner’s files
+  because keys stay on clients.
 
 ## Related docs
 
