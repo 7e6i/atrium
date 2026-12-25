@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Atrium installer for macOS (system LaunchDaemons; run with sudo).
+# Atrium installer for macOS. Run without sudo to install the binary only;
+# run with sudo to configure components and install system LaunchDaemons.
 # Components: client (default on), storage (default on), server (default off),
 # plus optional dev copies: client-dev, storage-dev, server-dev (ports +100).
 #
@@ -10,23 +11,26 @@
 # Server needs rqlited on PATH (e.g. built from rqlite source or brew).
 set -euo pipefail
 
-if [ "$(id -u)" -ne 0 ]; then
-  printf 'error: this installer must be run as root via sudo.\n' >&2
-  printf 'Re-run with: sudo scripts/install-macos.sh\n' >&2
-  exit 1
-fi
-if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
-  TARGET_USER="$SUDO_USER"
+RUNNING_AS_ROOT=0
+if [ "$(id -u)" -eq 0 ]; then
+  RUNNING_AS_ROOT=1
+  if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    TARGET_USER="$SUDO_USER"
+  else
+    TARGET_USER="$(id -un)"
+  fi
+  TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+  [ -n "$TARGET_HOME" ] || TARGET_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+  [ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
+  TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || id -gn)"
+  export HOME="$TARGET_HOME"
+  export USER="$TARGET_USER"
+  export LOGNAME="$TARGET_USER"
 else
   TARGET_USER="$(id -un)"
+  TARGET_HOME="$HOME"
+  TARGET_GROUP="$(id -gn)"
 fi
-TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
-[ -n "$TARGET_HOME" ] || TARGET_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
-[ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
-TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || id -gn)"
-export HOME="$TARGET_HOME"
-export USER="$TARGET_USER"
-export LOGNAME="$TARGET_USER"
 
 COMPONENTS="${ATRIUM_COMPONENTS:-}"
 PRESET="${ATRIUM_PRESET:-}"
@@ -44,6 +48,7 @@ log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
 fix_ownership() {
+  [ "$RUNNING_AS_ROOT" -eq 1 ] || return 0
   [ "${TARGET_USER:-root}" != "root" ] || return 0
   for p in "${BIN_DIR:-}" "${CONFIG_DIR:-}" "${SERVER_CONFIG:-}" "${DEV_SERVER_CONFIG:-}" "${SYNC_DIR:-}" "${STORAGE_DIR:-}" "$HOME/Atrium-dev" "$HOME/atrium-data-dev" "${LOG_DIR:-}"; do
     [ -n "$p" ] && [ -e "$p" ] && chown -R "$TARGET_USER:${TARGET_GROUP:-$TARGET_USER}" "$p" 2>/dev/null || true
@@ -110,6 +115,17 @@ else
 fi
 log "Using atrium binary: $BIN"
 DEV_BIN="${ATRIUM_DEV_BIN:-$BIN_DIR/atrium-dev}"
+if [ "$RUNNING_AS_ROOT" -ne 1 ]; then
+  if [ "$BIN" != "$BIN_DIR/atrium" ]; then
+    mkdir -p "$BIN_DIR"
+    install -m 0755 "$BIN" "$BIN_DIR/atrium"
+    BIN="$BIN_DIR/atrium"
+  fi
+  log "Installed atrium binary at $BIN"
+  log "Configure components and install LaunchDaemons with sudo:"
+  printf '  sudo scripts/install-macos.sh\n'
+  exit 0
+fi
 
 ask_yn() {
   prompt="$1"; default="$2"; answer=""

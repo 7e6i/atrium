@@ -125,19 +125,25 @@ channel (`atrium-dev`).
 
 ## Services and login sessions
 
-All platforms default to **system services** at boot. The installer requires
-root/Administrator privileges and exits with a clear error if not run via
-sudo/elevated PowerShell; there is no per-user service fallback.
+All platforms use **system services** at boot. Service operations require
+elevation and fail without it; there is no per-user service fallback and no
+partial configuration.
 
-- **Linux:** systemd units in `/etc/systemd/system/atrium-*.service`, running
-  as the invoking user through `User=`/`Group=`. Install with
-  `curl ... | sudo sh`. The installer preserves the invoking user's home/files
-  via `SUDO_USER` and removes legacy per-user units when installing system
-  units.
-- **macOS:** system LaunchDaemons in
-  `/Library/LaunchDaemons/net.atrium.*.plist`, run via `sudo`.
+- **Linux:** the installer can be run without sudo to install the binary only;
+  it prints the sudo command for component/service setup. Running the installer
+  with `sudo` configures components and installs systemd units in
+  `/etc/systemd/system/atrium-*.service`, running as the invoking user through
+  `User=`/`Group=`. The installer preserves the invoking user's home/files via
+  `SUDO_USER` and removes legacy per-user units when installing system units.
+  CLI service commands (`atrium components enable|disable|restart` for
+  service components) require sudo and otherwise fail with a clear “run with
+  sudo” message before changing any files.
+- **macOS:** the installer without sudo stages the binary only; running with
+  `sudo` configures components and installs system LaunchDaemons in
+  `/Library/LaunchDaemons/net.atrium.*.plist`.
 - **Windows:** the `AtriumNode` Windows service (installed from an elevated
-  PowerShell) supervises enabled child components at boot.
+  PowerShell, required) supervises enabled child components at boot. Component
+  service commands also require an elevated PowerShell.
 
 Change components later with:
 

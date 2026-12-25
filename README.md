@@ -41,10 +41,14 @@ On Linux the installer offers independent components:
   `--server` / `--components server,storage`; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-The installer requires root/Administrator privileges and exits with an error
-if not run via sudo/elevated PowerShell. On Linux it writes system-wide systemd
+Running the Linux installer without sudo installs the binary only and prints
+the sudo command to configure components/services. Running it with sudo
+(`curl ... | sudo sh`) configures components and installs system-wide systemd
 units in `/etc/systemd/system` (running as you via `User=`), preserving your
-home directory and file ownership when invoked via `sudo`. The selection is
+home and file ownership via `SUDO_USER`. Component commands that manage
+services (`sudo atrium components enable|disable|restart ...`) also require
+sudo and fail cleanly without writing partial config if invoked without it.
+On Windows the installer requires an elevated PowerShell. The selection is
 persisted in `~/.config/atrium/components.json`. Add or remove components
 later:
 

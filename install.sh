@@ -12,34 +12,41 @@
 # Components can be added/removed later with `atrium components enable|disable`.
 # Non-interactive preset: `--preset server|client|custom`.
 #
+#   Install the binary (no sudo):
+#     curl -fsSL .../install.sh | sh
+#   Configure components and install system services (requires sudo):
+#     curl -fsSL .../install.sh | sudo sh
 #   First server (bootstrap mesh admin):
 #     curl -fsSL .../install.sh | sudo sh -s -- --server --no-client
 #   Member device joining a mesh:
 #     curl -fsSL .../install.sh | sudo sh -s -- --mesh-url http://<mesh-url> \
 #       --owner <account> --token <mesh-join-token> --location <place>
-#   Upgrade the binary and restart enabled components:
-#     curl -fsSL .../install.sh | sudo ATRIUM_UPGRADE=1 sh
+#   Upgrade the binary (no sudo; restart services separately):
+#     curl -fsSL .../install.sh | ATRIUM_UPGRADE=1 sh
 #
 set -eu
 
 GITHUB_REPO="${ATRIUM_GITHUB_REPO:-7e6i/atrium}"
-if [ "$(id -u)" -ne 0 ]; then
-  printf 'error: this installer must be run as root via sudo.\n' >&2
-  printf 'Re-run with: curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sudo sh\n' "$GITHUB_REPO" >&2
-  exit 1
-fi
-if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
-  TARGET_USER="$SUDO_USER"
+RUNNING_AS_ROOT=0
+if [ "$(id -u)" -eq 0 ]; then
+  RUNNING_AS_ROOT=1
+  if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    TARGET_USER="$SUDO_USER"
+  else
+    TARGET_USER="$(id -un)"
+  fi
+  TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+  [ -n "$TARGET_HOME" ] || TARGET_HOME="$(eval echo "~$TARGET_USER" 2>/dev/null || true)"
+  [ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
+  TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || id -gn)"
+  export HOME="$TARGET_HOME"
+  export USER="$TARGET_USER"
+  export LOGNAME="$TARGET_USER"
 else
   TARGET_USER="$(id -un)"
+  TARGET_HOME="$HOME"
+  TARGET_GROUP="$(id -gn)"
 fi
-TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
-[ -n "$TARGET_HOME" ] || TARGET_HOME="$(eval echo "~$TARGET_USER" 2>/dev/null || true)"
-[ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
-TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || id -gn)"
-export HOME="$TARGET_HOME"
-export USER="$TARGET_USER"
-export LOGNAME="$TARGET_USER"
 
 REPO="${ATRIUM_REPO:-https://github.com/${GITHUB_REPO}.git}"
 SRC_DIR="${ATRIUM_SRC_DIR:-$HOME/.local/share/atrium}"
@@ -148,6 +155,7 @@ SERVICE_GROUP="$TARGET_GROUP"
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 fix_ownership() {
+  [ "$RUNNING_AS_ROOT" -eq 1 ] || return 0
   [ "$TARGET_USER" != "root" ] || return 0
   for p in "$BIN_DIR" "$HOME/.config/atrium" "$HOME/.local/share/atrium" "$HOME/.cache/atrium" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor" "$HOME/.atrium" "$HOME/atrium-data" "$HOME/atrium-data-dev" "$HOME/Atrium" "$HOME/Atrium-dev" ${STORAGE_DIR:+"$STORAGE_DIR"} ${SYNC_DIR:+"$SYNC_DIR"} ${DEV_STORAGE_DIR:+"$DEV_STORAGE_DIR"} ${DEV_SYNC_DIR:+"$DEV_SYNC_DIR"}; do
     [ -n "$p" ] && [ -e "$p" ] && chown -R "$TARGET_USER:$TARGET_GROUP" "$p" 2>/dev/null || true
@@ -321,6 +329,25 @@ case ":$PATH:" in
   *) log "Note: $BIN_DIR is not in PATH. Add it with: export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
 
+
+if [ "$RUNNING_AS_ROOT" -ne 1 ]; then
+  if [ "$UPGRADE_ONLY" -eq 1 ]; then
+    version="$("$BIN_DIR/atrium" --version 2>/dev/null || true)"
+    log "Upgraded $BIN_DIR/atrium ${version:+($version)}"
+    if [ -x "$DEV_BIN" ]; then
+      install_dev_binary || log "warning: could not update $DEV_BIN"
+    fi
+    log "System services require elevated privileges. Restart them with:"
+    printf '  sudo %s components restart\n' "$BIN_DIR/atrium"
+    exit 0
+  fi
+  log "Installed $BIN_DIR/atrium"
+  log "Configure components and install system services by re-running the installer with sudo:"
+  printf '  curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sudo sh\n' "$GITHUB_REPO"
+  log "Or run component commands with sudo, for example:"
+  printf '  sudo %s/atrium components enable server --bootstrap\n' "$BIN_DIR"
+  exit 0
+fi
 
 COMPONENTS_REGISTRY="${ATRIUM_COMPONENTS_FILE:-$HOME/.config/atrium/components.json}"
 CONFIG_DEV_PATH="${ATRIUM_NODE_DEV_CONFIG:-$HOME/.config/atrium/node-dev.json}"

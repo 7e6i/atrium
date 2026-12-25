@@ -95,11 +95,121 @@ pub fn registry_path() -> PathBuf {
     home_dir().join(".config").join("atrium").join("components.json")
 }
 
+#[cfg(unix)]
+fn sudo_target_user() -> Option<String> {
+    std::env::var("SUDO_USER")
+        .ok()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty() && u != "root")
+}
+
+fn target_user_name() -> String {
+    #[cfg(unix)]
+    if let Some(user) = sudo_target_user() {
+        return user;
+    }
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "atrium".to_string())
+}
+
+#[cfg(unix)]
+fn passwd_home(user: &str) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string("/etc/passwd").ok()?;
+    for line in raw.lines() {
+        let mut fields = line.split(':');
+        if fields.next() == Some(user) {
+            let home = fields.nth(4)?;
+            if !home.is_empty() {
+                return Some(PathBuf::from(home));
+            }
+        }
+    }
+    None
+}
+
 fn home_dir() -> PathBuf {
+    #[cfg(unix)]
+    if let Some(user) = sudo_target_user() {
+        if let Some(home) = passwd_home(&user) {
+            return home;
+        }
+    }
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn fix_target_ownership(paths: &[PathBuf]) {
+    #[cfg(unix)]
+    {
+        if !is_root() {
+            return;
+        }
+        let Some(user) = sudo_target_user() else {
+            return;
+        };
+        let group = Command::new("id")
+            .args(["-gn", &user])
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| user.clone());
+        let spec = format!("{user}:{group}");
+        for path in paths {
+            if path.exists() {
+                let _ = Command::new("chown")
+                    .args(["-R", &spec])
+                    .arg(path)
+                    .status();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = paths;
+}
+
+fn is_admin_user() -> bool {
+    #[cfg(windows)]
+    {
+        return Command::new("net")
+            .arg("session")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        is_root()
+    }
+}
+
+fn require_service_admin(action: &str) -> Result<()> {
+    if systemd_no_service() || is_admin_user() {
+        return Ok(());
+    }
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "atrium".to_string());
+    let mut parts = vec![exe];
+    parts.extend(std::env::args().skip(1));
+    if cfg!(windows) {
+        bail!(
+            "`atrium components {action}` manages system services and requires Administrator privileges.\nRe-run from an elevated PowerShell: {}",
+            shell_quote_args(&parts)
+        );
+    }
+    bail!(
+        "`atrium components {action}` manages system services and must be run with sudo.\nRe-run with: sudo {}",
+        shell_quote_args(&parts)
+    );
 }
 
 fn hostname() -> String {
@@ -499,10 +609,7 @@ fn unit_service(user: &str, home: &str, bin_dir: &str, exec_start: &str, env: &[
 }
 
 fn current_user_home() -> (String, String) {
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "root".to_string());
-    (user, home_dir().to_string_lossy().to_string())
+    (target_user_name(), home_dir().to_string_lossy().to_string())
 }
 
 fn component_binary_name(dev: bool) -> &'static str {
@@ -668,6 +775,7 @@ fn remove_gui_launcher(_dev: bool) {}
 
 fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
     let opts: ClientOpts = parse_component(if dev { "client-dev" } else { "client" }, args)?;
+    require_service_admin(if dev { "enable client-dev" } else { "enable client" })?;
     let config_path = client_config_path_for(dev);
     let key_path = client_key_path_for(dev);
     let existing = if config_path.is_file() {
@@ -790,11 +898,17 @@ fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
     } else {
         println!("Client enabled. Start it with: atrium client --config {} run", config_path.display());
     }
+    fix_target_ownership(&[
+        config_path.clone(),
+        key_path.clone(),
+        config_path.parent().map(PathBuf::from).unwrap_or_default(),
+    ]);
     Ok(())
 }
 
 fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     let opts: StorageOpts = parse_component(if dev { "storage-dev" } else { "storage" }, args)?;
+    require_service_admin(if dev { "enable storage-dev" } else { "enable storage" })?;
     let path = storage_config_path_for(dev);
     let existing = std::fs::read_to_string(&path)
         .ok()
@@ -913,11 +1027,13 @@ fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
     } else {
         println!("Storage enabled. Start it with: atrium storage run --config {}", path.display());
     }
+    fix_target_ownership(&[path.clone(), path.parent().map(PathBuf::from).unwrap_or_default()]);
     Ok(())
 }
 
 fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     let comp_name = if dev { "server-dev" } else { "server" };
+    require_service_admin(&format!("enable {comp_name}"))?;
     let opts: ServerOpts = parse_component(comp_name, args)?;
     let config_path = opts
         .config
@@ -1068,6 +1184,12 @@ fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
         if dev { "dev" } else { "prod" },
         unit_service(&user, &home, &bin_dir, &exec, &env, 3)
     );
+    fix_target_ownership(&[
+        config_path.clone(),
+        config_path.parent().map(PathBuf::from).unwrap_or_default(),
+        rqlite_dir.clone(),
+        home_dir().join(".local").join("share").join("atrium"),
+    ]);
     if install_system_unit(rqlite_unit_name, &rqlite_unit)? {
         println!("Enabled and started {rqlite_unit_name}.service");
     }
@@ -1325,13 +1447,23 @@ fn enable_gui(args: Vec<OsString>) -> Result<()> {
     let mut c = load_components();
     set_component_enabled(&mut c, "gui", true)?;
     save_components(&c)?;
+    fix_target_ownership(&[
+        gui_install_target(),
+        home_dir().join(".local").join("bin"),
+        home_dir().join(".local").join("share").join("applications"),
+        home_dir().join(".local").join("share").join("icons").join("hicolor"),
+        registry_path().parent().map(PathBuf::from).unwrap_or_default(),
+    ]);
     println!("GUI app installed.");
     Ok(())
 }
 
 fn disable_component(component: &str) -> Result<()> {
-    let mut c = load_components();
     let (base, dev) = split_component_name(component);
+    if base != "gui" {
+        require_service_admin(&format!("disable {component}"))?;
+    }
+    let mut c = load_components();
     let suffix = if dev { "-dev" } else { "" };
     match base {
         "client" => {
@@ -1379,6 +1511,7 @@ fn component_units(name: &str) -> Vec<String> {
 }
 
 fn restart_component(component: Option<&str>) -> Result<()> {
+    require_service_admin("restart")?;
     let c = load_components();
     let mut units = Vec::new();
     match component {

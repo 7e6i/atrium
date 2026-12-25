@@ -106,11 +106,13 @@ and usage.
 
 ## Service scope
 
-Linux, macOS and Windows use system services at boot. The installer requires
-root/Administrator privileges and exits with an error rather than prompting or
-falling back when run without sudo/elevated PowerShell. On Linux, run via
-`curl ... | sudo sh`; the installer uses `SUDO_USER` to keep configuration,
-binaries and data in your home directory and fixes their ownership.
+Linux, macOS and Windows use system services at boot. Running the Linux/macOS
+installer without sudo stages the binary only; running it with sudo configures
+components and installs system services. Component commands that touch services
+(`atrium components enable|disable|restart`) require sudo/Administrator
+elevation and fail cleanly before changing anything if run without it. On
+Linux, `sudo` installs use `SUDO_USER` to keep configuration, binaries and data
+in your home directory and fix their ownership.
 
 ## Changing settings later
 

@@ -16,8 +16,11 @@ no):
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo sh
 ```
 
-No `--owner` is needed for a server install. When the components finish
-starting, the admin UI is reachable at `http://<server-host>:7361`.
+No `--owner` is needed for a server install. Service/component setup requires
+sudo: running `install.sh` without sudo only installs the binary, and
+`atrium components enable|disable|restart` without sudo fails with instructions
+to re-run with sudo. When the components finish starting, the admin UI is
+reachable at `http://<server-host>:7361`.
 
 You can also be explicit:
 
