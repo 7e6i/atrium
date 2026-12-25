@@ -33,16 +33,19 @@ On Linux the installer offers independent components:
   sync and local UI on `http://127.0.0.1:7360`.
 - **GUI** (default on with client) — installs the Tauri desktop app/launcher;
   can also be enabled independently with `atrium components enable gui`.
-- **Storage** (default on) — encrypted blob storage sharing a volume/quota;
-  asks for a storage directory (default `~/atrium-data`) and quota (default 100 GiB).
-- **Server** (default off, advanced/administrators) — control plane, coordinator
-  and rqlite (`atrium-rqlited.service` + `atrium-server.service`). Enable with
+- **Storage** (default on) — encrypted blob storage sharing space with the mesh;
+  asks for a storage volume (default `~/atrium-data`) and storage capacity
+  (default 100 GiB).
+- **Server** (default off) — control plane/coordination and rqlite
+  (`atrium-rqlited.service` + `atrium-server.service`). Enable with
   `--server` / `--components server,storage`; first server bootstraps a mesh,
   additional servers require an admin-issued join token.
 
-The installer writes system-wide systemd units in `/etc/systemd/system` (via
-`sudo`) per enabled component, runs as the invoking user, and persists the
-selection in `~/.config/atrium/components.json`. Add or remove components later:
+On Linux the installer writes per-user systemd units in
+`~/.config/systemd/user` (no sudo needed) and persists the selection in
+`~/.config/atrium/components.json`. Enable lingering
+(`loginctl enable-linger <user>`) so services run after you log out. Add or
+remove components later:
 
 ```bash
 atrium components status
@@ -53,6 +56,8 @@ atrium components disable client
 ```
 
 Optional dev/test copies — `client-dev`, `storage-dev`, `server-dev` — run alongside production using ports 7460-7463 (rqlite 4401/4402), separate config/key files and defaults (`~/Atrium-dev`, `~/atrium-data-dev`). Enable them in the installer prompt/`--dev`/`ATRIUM_COMPONENTS=...,client-dev,...` or later with `atrium components enable client-dev ...`.
+
+See [`docs/components.md`](docs/components.md) for what each component does and recommended machine layouts, and [`docs/config.md`](docs/config.md) for config file locations, defaults, ports, and capacity/usage terminology.
 
 Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
 
@@ -120,12 +125,12 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 - **`atrium join <mesh-url>`** — join an existing mesh with `--owner` and
   `--token`, write local-node config, and start the local stack.
 - **`atrium node`** — storage capability. Serves restic repositories over the
-  restic REST protocol, with per-volume hard quotas.
+  restic REST protocol, with per-volume hard capacity limits.
 - **`atrium coord`** — coordinator capability: node registry/health, repository
   catalog, object placement, repair, prune leases.
 - **`atrium control`** — control plane (web UI + management API): users,
-  sessions, nodes, desired config, mesh config/join tokens, quota, installers,
-  node directory, ingress.
+  sessions, nodes, desired config, mesh config/join tokens, usage/capacity,
+  installers, node directory, ingress.
 - **`atrium join`** — join this node to an existing mesh (writes its config,
   registers it with the mesh join token and the node token). Joined nodes run
   rqlite as non-voting replicas by default. See [`docs/mesh.md`](docs/mesh.md).
@@ -175,7 +180,7 @@ rqlite: users/nodes · node registry + locations · repos
 Ports: `7361` control plane/web UI, `7362` coordinator, `7363` storage,
 `4001`/`4002` rqlite HTTP/Raft.
 
-## Atrium roots, ignore rules and quota
+## Atrium roots, ignore rules and capacity
 
 - **Atrium roots**: in the mesh UI add folders whose contents become part of
   your logical Atrium. Everything inside a root is snapshotted; a second root
@@ -185,8 +190,9 @@ Ports: `7361` control plane/web UI, `7362` coordinator, `7363` storage,
   `temp`, `*.tmp`, `*.log`, `.env`, `.env.*`, `*.env`, `.DS_Store`, `Thumbs.db`.
 - **Residency**: `local` paths are excluded from snapshots; everything else is
   backed up.
-- **Quota**: `pool capacity / user count`, hard, no borrowing and no eviction.
-  An over-quota owner's nodes pause backups with a clear message.
+- **Capacity allowance**: `pool capacity / user count`, hard, no borrowing and
+  no eviction. When an owner's usage reaches their allowance, their nodes pause
+  backups with a clear message. Use capacity/usage terminology, not "quota".
 - **Repair** is manual for now: `POST /api/repos/<owner>/repair` on the
   coordinator (retention/repair scheduling is next).
 - **Updates**: nodes check for newer stable releases in the background and
@@ -219,6 +225,8 @@ they are on `PATH`; CI installs both pinned versions.
 
 ## Documentation
 
+- [`docs/components.md`](docs/components.md) — component roles and layouts
+- [`docs/config.md`](docs/config.md) — config files, defaults, ports, capacity/usage
 - [`docs/snapshots.md`](docs/snapshots.md) — repositories, snapshots, retention
 - [`docs/encryption.md`](docs/encryption.md) — threat model and key handling
 - [`docs/mesh.md`](docs/mesh.md) — unified-node design, bootstrap, join, ingress

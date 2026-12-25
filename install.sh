@@ -326,9 +326,9 @@ ask_component() {
   prompt="$1"; default="$2"; answer=""
   if [ "$HAVE_TTY" -eq 1 ]; then
     if [ "$default" = 1 ]; then
-      printf '\n%s [Y/n] ' "$prompt" >/dev/tty
+      printf '\n\t%s [Y/n] ' "$prompt" >/dev/tty
     else
-      printf '\n%s [y/N] ' "$prompt" >/dev/tty
+      printf '\n\t%s [y/N] ' "$prompt" >/dev/tty
     fi
     read -r answer </dev/tty || answer=""
   fi
@@ -385,16 +385,16 @@ elif [ "$HAS_EXISTING" -eq 1 ]; then
   IFS="$old_ifs"
 elif [ "$HAVE_TTY" -eq 1 ]; then
   log "Select Atrium components to install"
-  printf 'Defaults enable Client and Storage. Server is for always-on/administrator machines.\n' >/dev/tty
-  ask_component "Install Client (local key/sync + local UI/Tauri)?" 1
+  printf '\tSee docs/components.md (https://github.com/%s/blob/main/docs/components.md) for more details.\n' "$GITHUB_REPO" >/dev/tty
+  ask_component "Install Client (local file sync)?" 1
   client="$COMPONENT_ANSWER"
-  ask_component "Install Storage (share encrypted disk space with the mesh)?" 1
+  ask_component "Install Storage (share space with the mesh)?" 1
   storage="$COMPONENT_ANSWER"
-  ask_component "Install Server (control plane + coordinator + rqlite; advanced/admin)?" 0
+  ask_component "Install Server (control plane/coordination)?" 0
   server="$COMPONENT_ANSWER"
-  ask_component "Install GUI app (Tauri window for this machine)?" "$client"
+  ask_component "Install GUI (management app)?" "$client"
   gui="$COMPONENT_ANSWER"
-  ask_component "Install development components (client-dev, storage-dev, server-dev; ports 7460-7463)?" 0
+  ask_component "Install dev components (client-dev, storage-dev, server-dev)?" 0
   if [ "$COMPONENT_ANSWER" = 1 ]; then
     client_dev=1; storage_dev=1; server_dev=1
   fi
@@ -494,10 +494,11 @@ if [ "$storage" -eq 1 ]; then
       STORAGE_GB=100
     fi
     if [ "$HAVE_TTY" -eq 1 ] && [ -z "${ATRIUM_STORAGE_DIR:-}" ] && [ -z "${ATRIUM_STORAGE_GB:-}" ]; then
-      printf '\nStorage volume directory [%s]: ' "$STORAGE_DIR" >/dev/tty
+      printf '\n\tConfigure defaults (can change later). See docs/config.md (https://github.com/%s/blob/main/docs/config.md) for more details.\n' "$GITHUB_REPO" >/dev/tty
+      printf '\n\tStorage volume [%s]: ' "$STORAGE_DIR" >/dev/tty
       read -r answer </dev/tty || answer=""
       [ -n "$answer" ] && STORAGE_DIR="$answer"
-      printf 'Storage quota in GiB [%s]: ' "$STORAGE_GB" >/dev/tty
+      printf '\n\tStorage capacity (GiB) [%s]: ' "$STORAGE_GB" >/dev/tty
       read -r answer </dev/tty || answer=""
       [ -n "$answer" ] && STORAGE_GB="$answer"
     fi
@@ -550,4 +551,4 @@ printf '  Client UI:    http://127.0.0.1:7360 (when client is enabled)\n'
 printf '  Server admin: http://127.0.0.1:7361 (when server is enabled)\n'
 printf '  Client-dev:   http://127.0.0.1:7460 (when client-dev is enabled)\n'
 printf '  Server-dev:   http://127.0.0.1:7461 (when server-dev is enabled)\n'
-printf '  Add/remove later: %s components enable|disable client|storage|server\n' "$BIN_DIR/atrium"
+printf '  Add/remove later: %s components enable|disable client|storage|server|gui|*-dev\n' "$BIN_DIR/atrium"

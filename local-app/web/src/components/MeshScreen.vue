@@ -730,7 +730,7 @@ async function submitAddVolume() {
     return
   }
   if (!Number.isFinite(gib) || gib <= 0) {
-    addVolume.error = 'Quota must be greater than zero.'
+    addVolume.error = 'Capacity must be greater than zero.'
     return
   }
   const existing = node.desired?.storage_volumes || []
@@ -779,7 +779,7 @@ async function submitEditVolume() {
     return
   }
   if (!Number.isFinite(gib) || gib <= 0) {
-    editVolume.error = 'Quota must be greater than zero.'
+    editVolume.error = 'Capacity must be greater than zero.'
     return
   }
   const bytes = Math.round(gib * GIB)
@@ -792,7 +792,7 @@ async function submitEditVolume() {
     )
     await api.updateNode(node.id, desired)
     editVolumeOpen.value = false
-    notice.value = `Updated quota for ${editVolume.path} on ${node.id}.`
+    notice.value = `Updated capacity for ${editVolume.path} on ${node.id}.`
     await refresh()
   } catch (err: any) {
     editVolume.error = err.message
@@ -1782,8 +1782,8 @@ onUnmounted(() => {
             </span>
           </div>
           <div class="field">
-            <label for="vol-quota">Quota (GiB)</label>
-            <input id="vol-quota" v-model.number="addVolume.gib" type="number" min="0.1" step="any" />
+            <label for="vol-capacity">Capacity (GiB)</label>
+            <input id="vol-capacity" v-model.number="addVolume.gib" type="number" min="0.1" step="any" />
             <span class="hint">≈ {{ formatBytes(Math.round(Number(addVolume.gib || 0) * GIB)) }}</span>
           </div>
         </div>
@@ -1825,14 +1825,14 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="field">
-            <label for="vol-edit-quota">Quota (GiB)</label>
-            <input id="vol-edit-quota" v-model.number="editVolume.gib" type="number" min="0.1" step="any" />
+            <label for="vol-edit-capacity">Capacity (GiB)</label>
+            <input id="vol-edit-capacity" v-model.number="editVolume.gib" type="number" min="0.1" step="any" />
             <span class="hint">
               ≈ {{ formatBytes(Math.round(Number(editVolume.gib || 0) * GIB)) }} ·
               used {{ formatBytes(editVolume.used_bytes) }}
             </span>
             <span v-if="Number(editVolume.gib || 0) * GIB < editVolume.used_bytes" class="hint bad">
-              New quota is below the space already used; backups will pause until usage drops or the quota is raised.
+              New capacity is below the space already used; backups will pause until usage drops or the capacity is raised.
             </span>
           </div>
         </div>

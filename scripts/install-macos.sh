@@ -114,11 +114,12 @@ elif [ -n "$FLAG_CLIENT$FLAG_STORAGE$FLAG_SERVER$FLAG_DEV" ]; then
   client_dev="${FLAG_DEV:-0}"; storage_dev="${FLAG_DEV:-0}"; server_dev="${FLAG_DEV:-0}"
 elif [ -t 0 ]; then
   log "Select Atrium components"
-  ask_yn "Install Client (local key/sync + UI/Tauri)?" 1; client="$ANSWER"
-  ask_yn "Install Storage (share encrypted disk space)?" 1; storage="$ANSWER"
-  ask_yn "Install Server (control plane + coordinator + rqlite; advanced/admin)?" 0; server="$ANSWER"
-  ask_yn "Install GUI app (Tauri window for this machine)?" "$client"; gui="$ANSWER"
-  ask_yn "Install development components (client-dev/storage-dev/server-dev, ports +100)?" 0
+  printf '\tSee docs/components.md (https://github.com/7e6i/atrium/blob/main/docs/components.md) for more details.\n'
+  ask_yn "\tInstall Client (local file sync)?" 1; client="$ANSWER"
+  ask_yn "\tInstall Storage (share space with the mesh)?" 1; storage="$ANSWER"
+  ask_yn "\tInstall Server (control plane/coordination)?" 0; server="$ANSWER"
+  ask_yn "\tInstall GUI (management app)?" "$client"; gui="$ANSWER"
+  ask_yn "\tInstall dev components (client-dev, storage-dev, server-dev)?" 0
   if [ "$ANSWER" = 1 ]; then client_dev=1; storage_dev=1; server_dev=1; fi
 else
   client=1; storage=1; server=0; gui=1

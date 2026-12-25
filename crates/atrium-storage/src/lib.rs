@@ -306,7 +306,7 @@ where
         .iter()
         .map(|(path, quota)| {
             format!(
-                "{} (quota: {})",
+                "{} (capacity: {})",
                 path.display(),
                 quota
                     .map(|q| q.to_string())

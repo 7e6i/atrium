@@ -329,12 +329,13 @@ if ($Components -and $Components.Trim()) {
   try { $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $interactive = $false }
   if ($interactive) {
     Write-Host ""
-    Write-Host "Select Atrium components (defaults: Client + Storage; Server is for always-on/admin machines):"
-    $selClient = Ask-YesNo "Install Client (local key/sync + local UI/Tauri)?" $true
-    $selStorage = Ask-YesNo "Install Storage (share encrypted disk space with the mesh)?" $true
-    $selServer = Ask-YesNo "Install Server (control plane + coordinator + rqlite; advanced/admin)?" $false
-    $selGui = Ask-YesNo "Install GUI app (Tauri window for this machine)?" $selClient
-    if (Ask-YesNo "Install development components (client-dev, storage-dev, server-dev; ports 7460-7463)?" $false) {
+    Write-Host "Select Atrium components"
+    Write-Host "`tSee docs/components.md (https://github.com/7e6i/atrium/blob/main/docs/components.md) for more details."
+    $selClient = Ask-YesNo "`tInstall Client (local file sync)?" $true
+    $selStorage = Ask-YesNo "`tInstall Storage (share space with the mesh)?" $true
+    $selServer = Ask-YesNo "`tInstall Server (control plane/coordination)?" $false
+    $selGui = Ask-YesNo "`tInstall GUI (management app)?" $selClient
+    if (Ask-YesNo "`tInstall dev components (client-dev, storage-dev, server-dev)?" $false) {
       $selClientDev = $true; $selStorageDev = $true; $selServerDev = $true
     }
   } else {
@@ -424,9 +425,10 @@ if ($selStorage) {
   $interactiveStorage = $false
   try { $interactiveStorage = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch {}
   if (-not (Test-Path $StorageConfigPath) -and $interactiveStorage) {
-    $answer = Read-Host "Storage volume directory [$StorageDir]"
+    Write-Host "`tConfigure defaults (can change later). See docs/config.md (https://github.com/7e6i/atrium/blob/main/docs/config.md) for more details."
+    $answer = Read-Host "`tStorage volume [$StorageDir]"
     if ($answer -and $answer.Trim()) { $StorageDir = $answer.Trim() }
-    $answer = Read-Host "Storage quota in GiB [$storageGb]"
+    $answer = Read-Host "`tStorage capacity (GiB) [$storageGb]"
     if ($answer -and $answer.Trim()) {
       $parsedGb = 0.0
       if ([double]::TryParse($answer.Trim(), [ref]$parsedGb)) { $storageGb = $parsedGb }

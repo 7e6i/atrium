@@ -26,8 +26,8 @@ be in the UI.
 - **Entrypoint / router node** — informal: an always-on node chosen to run the
   Edge resolver and a Cloudflare Tunnel connector. It remains a full node with
   storage and rqlite participation.
-- **Volume** — a physical storage directory with a hard quota. Not a logical
-  folder; those are Atrium roots.
+- **Volume** — a physical storage directory with a hard storage capacity. Not a
+  logical folder; those are Atrium roots.
 - **Location / failure domain** — a stable label such as `home`, `office` or a
   ZIP/postal code (`10001`), edited on the Nodes page. Copies in the same
   location may die together, so placement prefers distinct locations. It is
@@ -46,7 +46,7 @@ Every node runs the control plane, storage coordinator and storage. Any
 number of chosen nodes may additionally enable the read-only Edge resolver.
 These are capabilities, not separate install types.
 
-- **Control plane** — accounts, sessions, nodes, mesh config, quota UI,
+- **Control plane** — accounts, sessions, nodes, mesh config, capacity/usage UI,
   installers, ingress. Runs on port 7361.
 - **Storage coordinator** — the placement/registry service: node registry and
   health, repository catalog, object placement, repair, prune leases. Runs on
@@ -96,11 +96,17 @@ filesystem watcher. It is derived metadata, never a replacement for snapshots.
 - **Cloud only** — present in a committed snapshot but not on this node's disk
   (downloadable from the portal; a restore pass can materialize it locally).
 
-## Capacity
+## Capacity and usage
 
-- **Quota (current)** — `pool capacity / number of accounts`, hard, no borrowing,
-  no eviction. Over quota: backups pause, nothing is deleted.
-- **Pool** — the sum of storage volumes' hard quotas.
+- **Usage** — bytes currently stored or accounted for an owner or volume
+  (`used_bytes`).
+- **Storage capacity** — the configured hard limit for a storage volume
+  (`quota_bytes` in internal JSON/API fields for compatibility). Uploads beyond
+  capacity are rejected.
+- **Pool capacity** — the sum of storage volumes' capacities across the mesh.
+- **Account allowance** — `pool capacity / number of accounts`; hard, no
+  borrowing, no eviction. When usage reaches the allowance, backups pause;
+  nothing is deleted. Use "capacity" and "usage" in UI and docs, not "quota".
 - **Eviction** — removed. Nothing is deleted automatically.
 
 ## Ports

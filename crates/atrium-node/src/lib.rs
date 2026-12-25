@@ -1171,11 +1171,11 @@ async fn cmd_register(path: PathBuf, args: RegisterArgs, replace_existing: bool)
         control = prompt_validated("Control plane URL", &control, validate_http_url)?;
         storage_dir = prompt_field("Storage directory", &storage_dir)?;
         loop {
-            quota_gb = prompt_number("Quota (GiB, 0 = no storage volume yet)", quota_gb)?;
+            quota_gb = prompt_number("Storage capacity (GiB, 0 = no storage volume yet)", quota_gb)?;
             if quota_gb.is_finite() && quota_gb >= 0.0 {
                 break;
             }
-            println!("  Quota must be zero or a positive number.");
+            println!("  Storage capacity must be zero or a positive number.");
         }
         bind_host = prompt_validated("Bind host", &bind_host, |value| {
             let value = value.trim();

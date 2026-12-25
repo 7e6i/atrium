@@ -122,7 +122,7 @@ fn normalize_storage_volume(value: &Value) -> ApiResult<Value> {
     if quota == 0 {
         return Err(ApiError::new(
             422,
-            "Storage volume quota must be greater than zero.",
+            "Storage volume capacity must be greater than zero.",
         ));
     }
     Ok(json!({
