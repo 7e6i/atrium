@@ -346,18 +346,42 @@ fn valid_owner_name(raw: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Local onboarding: bind this client instance to the authenticated mesh
-/// account username, persist the config, and exit so the service supervisor
-/// restarts it with the new owner (and therefore the owner-scoped sync key).
+fn normalize_server_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Server URL is required.".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| format!("Invalid server URL: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Server URL must start with http:// or https://.".to_string());
+    }
+    if parsed
+        .host_str()
+        .map(|host| host.trim().is_empty())
+        .unwrap_or(true)
+    {
+        return Err("Server URL must include a host.".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("Server URL must not include a query or fragment.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Local onboarding/configuration: bind this client instance to an owner
+/// and/or a server URL, persist the config, and exit so the service supervisor
+/// restarts it with the new settings.
 async fn client_configure(
     State(state): State<Arc<ClientApiState>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let owner = body["owner"].as_str().unwrap_or("").trim().to_string();
-    if !valid_owner_name(&owner) {
+    let has_owner = body.get("owner").is_some();
+    let has_server = body.get("server_url").is_some();
+    if !has_owner && !has_server {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "Username must be 1-64 characters: letters, numbers, '.', '_' or '-'.",
+            "Provide owner and/or server_url to configure.",
         ));
     }
     let Some(path) = state.config_path.clone() else {
@@ -367,14 +391,41 @@ async fn client_configure(
         ));
     };
     let mut cfg = state.core.config.clone();
-    if cfg.owner.trim() == owner {
+    let mut changed = false;
+    if let Some(raw) = body.get("server_url") {
+        let raw = raw
+            .as_str()
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "server_url must be a string."))?;
+        let server_url = normalize_server_url(raw)
+            .map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, err))?;
+        if cfg.server_url != server_url {
+            cfg.server_url = server_url;
+            // A new server should not keep a coordinator URL from the old mesh.
+            cfg.coordinator_url.clear();
+            changed = true;
+        }
+    }
+    if let Some(raw) = body.get("owner") {
+        let owner = raw.as_str().unwrap_or("").trim().to_string();
+        if !valid_owner_name(&owner) {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "Username must be 1-64 characters: letters, numbers, '.', '_' or '-'.",
+            ));
+        }
+        if cfg.owner.trim() != owner {
+            cfg.owner = owner;
+            changed = true;
+        }
+    }
+    if !changed {
         return Ok(Json(json!({
             "ok": true,
-            "owner": owner,
+            "owner": cfg.owner,
+            "server_url": cfg.server_url,
             "restarting": false,
         })));
     }
-    cfg.owner = owner.clone();
     cfg.save(&path)
         .map_err(|err| {
             ApiError::internal(anyhow::anyhow!("save client config: {err:#}"))
@@ -385,7 +436,8 @@ async fn client_configure(
     });
     Ok(Json(json!({
         "ok": true,
-        "owner": owner,
+        "owner": cfg.owner,
+        "server_url": cfg.server_url,
         "restarting": true,
     })))
 }
@@ -805,4 +857,26 @@ pub async fn sync_all(state: &Arc<ClientApiState>) -> Vec<VolumeSyncStatus> {
         }
     }
     result.into_iter().map(|(_, status)| status).collect()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_server_url;
+
+    #[test]
+    fn server_url_validation_normalizes_and_rejects_bad_values() {
+        assert_eq!(
+            normalize_server_url("http://andersn.net/").unwrap(),
+            "http://andersn.net"
+        );
+        assert_eq!(
+            normalize_server_url(" https://mesh.example.com:7361/ ").unwrap(),
+            "https://mesh.example.com:7361"
+        );
+        assert!(normalize_server_url("").is_err());
+        assert!(normalize_server_url("andersn.net").is_err());
+        assert!(normalize_server_url("ftp://andersn.net").is_err());
+        assert!(normalize_server_url("http://andersn.net/?x=1").is_err());
+    }
 }

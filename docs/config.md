@@ -71,7 +71,10 @@ questions while still letting you override each one:
 
 The same presets are available non-interactively with
 `sudo atrium setup --preset server|client|custom --yes`; `--components`
-overrides a preset. See [components.md](components.md#setup-presets).
+overrides a preset. When Client is selected, setup requires an explicit
+Server URL (for example `http://server-host:7361`) and does not default to
+loopback; non-interactive client setup must pass `--mesh-url`. See
+[components.md](components.md#setup-presets).
 
 When Storage is selected, the installer then asks for the storage defaults:
 

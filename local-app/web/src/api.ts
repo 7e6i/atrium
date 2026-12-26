@@ -100,6 +100,7 @@ export const api = {
   login: (body: unknown) => post('/api/auth/login', body),
   register: (body: unknown) => post('/api/auth/register', body),
   logout: () => post('/api/auth/logout'),
+  clientStatus: () => request('/api/client/status'),
   clientConfigure: (body: unknown) => post('/api/client/configure', body),
   bootstrapMesh: (body: unknown) => post('/api/mesh/bootstrap', body),
   meshStatus: () => request('/api/mesh/status'),

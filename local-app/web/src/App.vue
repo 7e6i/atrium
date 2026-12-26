@@ -8,6 +8,7 @@ import LoginScreen from './components/LoginScreen.vue'
 import MapScreen from './components/MapScreen.vue'
 import MeshScreen from './components/MeshScreen.vue'
 import PreferencesScreen from './components/PreferencesScreen.vue'
+import ServerUrlEditor from './components/ServerUrlEditor.vue'
 import SnapshotBrowser from './components/SnapshotBrowser.vue'
 import { clearAllTreeCaches } from './treeCache'
 import { clearAllMeshCaches } from './meshCache'
@@ -16,6 +17,9 @@ import { startVersionAutoRefresh } from './versionRefresh'
 const auth = ref<any>(null)
 const booting = ref(true)
 const bootError = ref('')
+const localClient = ref<any>(null)
+const serverEditorOpen = ref(false)
+const reconnecting = ref(false)
 const view = ref<'main' | 'preferences'>('main')
 const activeTab = ref<'atrium' | 'mesh' | 'map' | 'admin' | 'components'>('atrium')
 let authRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -38,9 +42,12 @@ async function loadAuth() {
     auth.value = await api.me()
     authAttempts = 0
   } catch (error: any) {
-    // A brief database leader election or a startup retry answers 503; retry
-    // quietly instead of dropping the user onto the login screen.
-    if (error?.status === 503 || error?.status === 502) {
+    const unreachable = /unreachable/i.test(String(error?.message || ''))
+    // A brief database leader election or startup retry answers 503/502; retry
+    // quietly instead of dropping the user onto the login screen. An
+    // unreachable upstream URL is not transient and should be shown immediately
+    // with Retry / Change server controls.
+    if (!unreachable && (error?.status === 503 || error?.status === 502)) {
       authAttempts += 1
       if (authAttempts <= 30) {
         authRetryTimer = setTimeout(loadAuth, 2000)
@@ -63,6 +70,59 @@ async function loadAuth() {
       syncFromLocation()
     }
   }
+}
+
+function retryAuth() {
+  authAttempts = 0
+  loadAuth()
+}
+
+async function loadLocalClient() {
+  try {
+    localClient.value = await api.clientStatus()
+  } catch {
+    localClient.value = null
+  }
+}
+
+async function openServerEditor() {
+  if (!localClient.value) await loadLocalClient()
+  if (localClient.value) serverEditorOpen.value = true
+}
+
+function reloadWhenClientReturns() {
+  let attempts = 0
+  const check = async () => {
+    attempts += 1
+    try {
+      const response = await fetch('/api/client/health', { cache: 'no-store' })
+      if (response.ok) {
+        window.location.reload()
+        return
+      }
+    } catch {
+      // Client process is restarting.
+    }
+    if (attempts < 30) {
+      window.setTimeout(check, 400)
+      return
+    }
+    reconnecting.value = false
+    bootError.value = 'The local client did not come back after saving the server URL. Restart the Atrium client service, then reload.'
+    await loadLocalClient()
+  }
+  window.setTimeout(check, 1300)
+}
+
+async function onServerSaved(result: any) {
+  serverEditorOpen.value = false
+  if (result?.restarting) {
+    reconnecting.value = true
+    reloadWhenClientReturns()
+    return
+  }
+  await loadLocalClient()
+  await loadAuth()
 }
 
 function onAuthenticated(result: any) {
@@ -145,6 +205,7 @@ function onPopState() {
 onMounted(() => {
   window.addEventListener('popstate', onPopState)
   stopVersionAutoRefresh = startVersionAutoRefresh()
+  loadLocalClient()
 })
 onUnmounted(() => {
   window.removeEventListener('popstate', onPopState)
@@ -169,13 +230,27 @@ onMounted(loadAuth)
 </script>
 
 <template>
-  <div v-if="booting" class="auth-wrap">
+  <div v-if="reconnecting" class="auth-wrap">
+    <div class="auth-card">
+      <div class="banner ok">Server URL saved. Reconnecting to the local client…</div>
+    </div>
+  </div>
+  <div v-else-if="booting" class="auth-wrap">
     <div class="card">Loading…</div>
   </div>
   <div v-else-if="bootError" class="auth-wrap">
     <div class="auth-card">
       <div class="banner bad">{{ bootError }}</div>
-      <button class="btn btn-primary btn-block" @click="loadAuth">Retry</button>
+      <button class="btn btn-primary btn-block" @click="retryAuth">Retry</button>
+      <button
+        v-if="localClient"
+        class="btn btn-block"
+        type="button"
+        style="margin-top: 8px"
+        @click="openServerEditor"
+      >
+        Change server URL
+      </button>
     </div>
   </div>
   <LoginScreen
@@ -184,7 +259,10 @@ onMounted(loadAuth)
     :auth-mode="auth?.auth_mode || 'local'"
     :providers="auth?.providers || []"
     :mode="auth?.mode || 'central'"
+    :local-client="!!localClient"
+    :server-url="localClient?.server_url || ''"
     @authenticated="onAuthenticated"
+    @change-server="openServerEditor"
   />
   <template v-else>
     <AppNavbar
@@ -229,4 +307,20 @@ onMounted(loadAuth)
       />
     </div>
   </template>
+
+  <div v-if="serverEditorOpen" class="modal-backdrop" @click.self="serverEditorOpen = false">
+    <div class="modal" style="max-width: 480px">
+      <div class="modal-head">
+        <h2 class="card-title">Change server URL</h2>
+        <button class="btn" type="button" @click="serverEditorOpen = false">Close</button>
+      </div>
+      <div class="modal-body">
+        <ServerUrlEditor
+          :current-url="localClient?.server_url || ''"
+          @saved="onServerSaved"
+          @cancel="serverEditorOpen = false"
+        />
+      </div>
+    </div>
+  </div>
 </template>

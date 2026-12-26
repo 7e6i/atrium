@@ -100,14 +100,41 @@ fn require_root() -> Result<()> {
     );
 }
 
-fn ask_line(prompt: &str) -> String {
+fn ask_line_opt(prompt: &str) -> Option<String> {
     print!("{prompt}");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() {
-        return String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim().to_string()),
     }
-    line.trim().to_string()
+}
+
+fn ask_line(prompt: &str) -> String {
+    ask_line_opt(prompt).unwrap_or_default()
+}
+
+fn normalize_server_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        bail!("Server URL is required.");
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| anyhow::anyhow!("Invalid server URL: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("Server URL must start with http:// or https://.");
+    }
+    if parsed
+        .host_str()
+        .map(|host| host.trim().is_empty())
+        .unwrap_or(true)
+    {
+        bail!("Server URL must include a host.");
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        bail!("Server URL must not include a query or fragment.");
+    }
+    Ok(trimmed.to_string())
 }
 
 fn ask_yes_no(prompt: &str, default: bool) -> bool {
@@ -627,15 +654,39 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     };
     std::env::set_var("ATRIUM_COMPONENT_OWNER", &owner);
     if sel.client && mesh_url.is_empty() {
-        if interactive {
-            let ans = ask_line("\n\tConfigure client\n\tServer URL [http://127.0.0.1:7361]: ");
-            if !ans.is_empty() {
-                mesh_url = ans.trim().trim_end_matches('/').to_string();
-            }
-        }
-        if mesh_url.is_empty() {
+        if sel.server && !server_join {
+            // Same-machine server + client uses the local control plane.
             mesh_url = "http://127.0.0.1:7361".to_string();
+        } else {
+            if interactive {
+                loop {
+                    let Some(ans) = ask_line_opt(
+                        "\n\tConfigure client\n\tServer URL (e.g. http://server-host:7361): ",
+                    ) else {
+                        bail!("Server URL is required.");
+                    };
+                    if ans.trim().is_empty() {
+                        println!("\tServer URL is required.");
+                        continue;
+                    }
+                    match normalize_server_url(&ans) {
+                        Ok(url) => {
+                            mesh_url = url;
+                            break;
+                        }
+                        Err(err) => println!("\t{err}"),
+                    }
+                }
+            }
+            if mesh_url.is_empty() {
+                bail!(
+                    "--mesh-url is required for client setup (e.g. --mesh-url http://server-host:7361)"
+                );
+            }
+            mesh_url = normalize_server_url(&mesh_url)?;
         }
+    } else if sel.client {
+        mesh_url = normalize_server_url(&mesh_url)?;
     }
     let prod_control = if sel.server && !server_join {
         "http://127.0.0.1:7361".to_string()
@@ -1242,4 +1293,26 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
         write_launchd_daemon("net.atrium.storage-dev", &dev, &args, &[], user, home)?;
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_server_url;
+
+    #[test]
+    fn server_url_validation_normalizes_and_rejects_bad_values() {
+        assert_eq!(
+            normalize_server_url("http://andersn.net/").unwrap(),
+            "http://andersn.net"
+        );
+        assert_eq!(
+            normalize_server_url(" https://mesh.example.com:7361/ ").unwrap(),
+            "https://mesh.example.com:7361"
+        );
+        assert!(normalize_server_url("").is_err());
+        assert!(normalize_server_url("andersn.net").is_err());
+        assert!(normalize_server_url("ftp://andersn.net").is_err());
+        assert!(normalize_server_url("http://andersn.net/?x=1").is_err());
+    }
 }

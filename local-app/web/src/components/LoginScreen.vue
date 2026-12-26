@@ -7,8 +7,10 @@ const props = defineProps({
   authMode: { type: String, default: 'local' },
   providers: { type: Array, default: () => [] },
   mode: { type: String, default: 'central' },
+  localClient: { type: Boolean, default: false },
+  serverUrl: { type: String, default: '' },
 })
-const emit = defineEmits(['authenticated'])
+const emit = defineEmits(['authenticated', 'change-server'])
 
 const username = ref('')
 const password = ref('')
@@ -335,6 +337,15 @@ async function submitCreateMesh() {
           </button>
         </form>
       </template>
+
+      <div
+        v-if="localClient"
+        class="hint"
+        style="margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap"
+      >
+        <span>Server: <code>{{ serverUrl || 'not set' }}</code></span>
+        <button type="button" class="link-btn" @click="emit('change-server')">Change server</button>
+      </div>
     </div>
   </div>
 </template>
