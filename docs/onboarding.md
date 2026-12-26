@@ -56,13 +56,13 @@ curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
 sudo /usr/local/bin/atrium setup
 ```
 
-Choose the **Client** preset. When it asks for the server URL, enter the
-server’s control-plane address (for example
-`http://server.tailnet.ts.net:7361`), or pass `--mesh-url` to `atrium setup`.
+Choose the **Client** preset. Setup starts the local client UI/GUI without
+asking for a server URL; enter the server’s control-plane address (for example
+`http://server.tailnet.ts.net:7361`) in the GUI on first launch. You can also
+pass `--mesh-url` to `atrium setup` to preconfigure it.
 
-Setup configures the client with that server URL and starts the local client
-UI/GUI. It does **not** need an owner name yet; the first sign-in or account
-setup binds the client to the mesh account.
+Setup does **not** need an owner name yet; the first sign-in or account setup
+binds the client to the mesh account.
 
 ### macOS and Windows
 

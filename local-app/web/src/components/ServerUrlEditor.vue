@@ -5,6 +5,7 @@ import { normalizeUrl } from '../connections'
 
 const props = defineProps({
   currentUrl: { type: String, default: '' },
+  cancelable: { type: Boolean, default: true },
 })
 const emit = defineEmits(['saved', 'cancel'])
 
@@ -54,7 +55,7 @@ async function save() {
       <button class="btn btn-primary" type="submit" :disabled="busy">
         {{ busy ? 'Saving…' : 'Save & reconnect' }}
       </button>
-      <button class="btn" type="button" :disabled="busy" @click="emit('cancel')">Cancel</button>
+      <button v-if="cancelable" class="btn" type="button" :disabled="busy" @click="emit('cancel')">Cancel</button>
     </div>
   </form>
 </template>

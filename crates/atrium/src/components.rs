@@ -679,7 +679,7 @@ pub(crate) fn enable_client(args: Vec<OsString>) -> Result<()> {
         let server = opts
             .server
             .or_else(|| existing.as_ref().map(|c| c.server_url.clone()))
-            .context("--server URL is required to configure the client")?;
+            .unwrap_or_default();
         let owner = existing
             .as_ref()
             .map(|c| c.owner.clone())

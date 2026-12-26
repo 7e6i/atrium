@@ -27,6 +27,9 @@ let authAttempts = 0
 let stopVersionAutoRefresh: (() => void) | null = null
 
 const navActive = computed(() => (view.value === 'preferences' ? 'preferences' : activeTab.value))
+const needsServerUrl = computed(
+  () => !!localClient.value && !String(localClient.value.server_url || '').trim(),
+)
 function defaultTab(): 'atrium' {
   return 'atrium'
 }
@@ -137,7 +140,8 @@ function onAuthenticated(result: any) {
       .clientConfigure({ owner: username })
       .then((res: any) => {
         if (res?.restarting) {
-          window.setTimeout(() => window.location.reload(), 2200)
+          reconnecting.value = true
+          reloadWhenClientReturns()
         }
       })
       .catch(() => {})
@@ -237,6 +241,19 @@ onMounted(loadAuth)
   </div>
   <div v-else-if="booting" class="auth-wrap">
     <div class="card">Loading…</div>
+  </div>
+  <div v-else-if="needsServerUrl" class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-head">
+        <h1 class="auth-title">Connect to your server</h1>
+        <p class="auth-sub">Enter your Atrium server URL to get started.</p>
+      </div>
+      <ServerUrlEditor
+        :current-url="localClient?.server_url || ''"
+        :cancelable="false"
+        @saved="onServerSaved"
+      />
+    </div>
   </div>
   <div v-else-if="bootError" class="auth-wrap">
     <div class="auth-card">

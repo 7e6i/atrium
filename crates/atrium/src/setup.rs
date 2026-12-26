@@ -578,47 +578,13 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         "default".to_string()
     };
     std::env::set_var("ATRIUM_COMPONENT_OWNER", &owner);
-    if sel.client && mesh_url.is_empty() {
-        if sel.server && !server_join {
-            // Same-machine server + client uses the local control plane.
-            mesh_url = "http://127.0.0.1:7361".to_string();
-        } else {
-            if interactive {
-                loop {
-                    let Some(ans) = ask_line_opt(
-                        "\n\tConfigure client\n\tServer URL (e.g. http://server-host:7361): ",
-                    ) else {
-                        bail!("Server URL is required.");
-                    };
-                    if ans.trim().is_empty() {
-                        println!("\tServer URL is required.");
-                        continue;
-                    }
-                    match normalize_server_url(&ans) {
-                        Ok(url) => {
-                            mesh_url = url;
-                            break;
-                        }
-                        Err(err) => println!("\t{err}"),
-                    }
-                }
-            }
-            if mesh_url.is_empty() {
-                bail!(
-                    "--mesh-url is required for client setup (e.g. --mesh-url http://server-host:7361)"
-                );
-            }
-            mesh_url = normalize_server_url(&mesh_url)?;
-        }
-    } else if sel.client {
+    if sel.client && !mesh_url.is_empty() {
         mesh_url = normalize_server_url(&mesh_url)?;
     }
     let prod_control = if sel.server && !server_join {
         "http://127.0.0.1:7361".to_string()
-    } else if !mesh_url.is_empty() {
-        mesh_url.clone()
     } else {
-        "http://127.0.0.1:7361".to_string()
+        mesh_url.clone()
     };
     let prod_coord = derive_coordinator(&prod_control);
 
@@ -663,10 +629,13 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     }
     if sel.client {
         let mut args = vec![
-            "--server".to_string(), prod_control.clone(),
             "--volume".to_string(), sync_dir.clone(),
             "--listen".to_string(), "127.0.0.1:7360".to_string(),
         ];
+        if !prod_control.is_empty() {
+            args.push("--server".to_string());
+            args.push(prod_control.clone());
+        }
         if !prod_coord.is_empty() {
             args.push("--coordinator".to_string());
             args.push(prod_coord.clone());
@@ -686,6 +655,13 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     install_launchd_services(sel, &home, &host, &target_user_name())?;
 
     println!("\nSetup complete. Check components with: atrium components status");
+    if sel.client {
+        if prod_control.is_empty() {
+            println!("Open the Atrium client UI at http://127.0.0.1:7360 (or the Atrium GUI) to enter the server URL and sign in.");
+        } else {
+            println!("Open the Atrium client UI at http://127.0.0.1:7360 (or the Atrium GUI) to sign in.");
+        }
+    }
     Ok(())
 }
 
