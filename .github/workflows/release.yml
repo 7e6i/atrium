@@ -287,14 +287,13 @@ jobs:
             local release_tag="$1"
             if gh release view "$release_tag" >/dev/null 2>&1; then
               upload_assets "$release_tag"
-              gh release edit "$release_tag" --title "$NAME" --notes "$NOTES" --latest=false --prerelease=false
+              gh release edit "$release_tag" --title "$NAME" --notes "$NOTES" --prerelease
             else
               gh release create "$release_tag" \
                 --target "$GITHUB_SHA" \
                 --title "$NAME" \
                 --notes "$NOTES" \
-                --latest=false \
-                --prerelease=false
+                --prerelease
               upload_assets "$release_tag"
             fi
           }
