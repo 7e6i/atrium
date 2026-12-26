@@ -104,12 +104,6 @@ CREATE TABLE IF NOT EXISTS nodes (
     desired TEXT NOT NULL,
     status TEXT
 );
-CREATE TABLE IF NOT EXISTS node_manifests (
-    node_id TEXT PRIMARY KEY,
-    owner TEXT NOT NULL DEFAULT '',
-    updated_at REAL NOT NULL,
-    payload TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS node_latencies (
     from_node TEXT NOT NULL,
     to_node TEXT NOT NULL,
@@ -160,16 +154,6 @@ CREATE TABLE IF NOT EXISTS component_commands (
     command TEXT NOT NULL,
     requested_at REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (node_id, component)
-);
-CREATE TABLE IF NOT EXISTS user_keys (
-    username TEXT PRIMARY KEY,
-    key_id TEXT NOT NULL,
-    kdf TEXT NOT NULL,
-    salt TEXT NOT NULL,
-    nonce TEXT NOT NULL,
-    wrapped_key TEXT NOT NULL,
-    iterations INTEGER NOT NULL DEFAULT 600000,
-    created_at REAL NOT NULL DEFAULT 0
 );
 "#;
 

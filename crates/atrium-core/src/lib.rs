@@ -1,8 +1,6 @@
 //! Shared vocabulary for Atrium's control plane, coordinator, storage nodes and
 //! nodes: node records and the placement metadata for restic repositories.
 
-pub mod crypto;
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -50,34 +48,6 @@ pub fn norm_location(value: &str) -> String {
     } else {
         value.to_lowercase()
     }
-}
-
-/// One entry in a node's live filesystem manifest.
-///
-/// Live manifests are ephemeral, per-node observations from the filesystem
-/// watcher: they tell the portal what currently exists locally before a
-/// snapshot commits. They are encrypted with the owner's data key before being
-/// stored in the mesh database.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct LiveEntry {
-    /// Path relative to the Atrium root, `/`-separated.
-    pub path: String,
-    /// `file`, `dir`, `symlink` or `other`.
-    pub kind: String,
-    #[serde(default)]
-    pub size: u64,
-    /// Modification time as Unix milliseconds (`0` when unknown).
-    #[serde(default)]
-    pub mtime_ms: i64,
-}
-
-/// The payload a node publishes as its live filesystem manifest.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct LiveManifest {
-    #[serde(default)]
-    pub version: u32,
-    #[serde(default)]
-    pub entries: Vec<LiveEntry>,
 }
 
 /// A storage node as the coordinator knows it.

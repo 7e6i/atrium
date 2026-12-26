@@ -41,7 +41,7 @@ start() {
 EOF
   "$BIN" storage run --config "$DIR/storage.json" >"$DIR/logs/storage.log" 2>&1 & echo $! >"$DIR/storage.pid"
 
-  ATRIUM_ZERO_TRUST=1 "$BIN" control --bind 127.0.0.1:7461 --data "$DIR/control" \
+  "$BIN" control --bind 127.0.0.1:7461 --data "$DIR/control" \
     --rqlite-url http://127.0.0.1:4471 --coordinator http://127.0.0.1:7462 \
     --control-url http://127.0.0.1:7461 >"$DIR/logs/control.log" 2>&1 & echo $! >"$DIR/control.pid"
   sleep 1

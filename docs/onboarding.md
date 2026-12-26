@@ -32,8 +32,17 @@ configured; after you claim the server node from a client, add capacity
 explicitly (for example `sudo atrium storage volume add /srv/atrium 500G`).
 `atrium setup` writes configs as the invoking user (via `SUDO_USER`) and
 installs systemd units in `/etc/systemd/system`. Direct component commands also
-require sudo and fail cleanly if run without it. When the components finish
-starting, the admin UI is reachable at `http://<server-host>:7361`.
+require sudo and fail cleanly if run without it. Server components expose only
+the JSON control-plane API at `http://<server-host>:7361` and serve no web UI.
+On a headless server create the first admin/mesh from the CLI:
+
+```sh
+sudo /usr/local/bin/atrium admin bootstrap --username admin --mesh-name atrium
+```
+
+Otherwise continue with a client below; its onboarding creates the admin
+account and claims this server node. `atrium setup` prints the next step when it
+finishes.
 
 To add another server to an existing mesh, use the **Add server** dialog in the
 Server tab. It mints a short-lived single-server enrollment token bound to your
@@ -81,8 +90,9 @@ irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex
 
 ## 3. First run: create the administrator account
 
-Open the client UI (`http://127.0.0.1:7360`) or the GUI launcher. The client
-asks the server whether any accounts exist.
+Open the client UI (`http://127.0.0.1:7360`) or the GUI launcher. On macOS the
+same URL works in a browser even without the Tauri app build. The client asks
+the server whether any accounts exist.
 
 If there are **no accounts**, it shows the first-run form:
 
@@ -91,6 +101,10 @@ If there are **no accounts**, it shows the first-run form:
 - claims the server’s `default`-owned node for that account,
 - binds the local client to that account (the client restarts once to begin
   syncing with the account’s key).
+
+If the mesh was already bootstrapped via `atrium admin bootstrap`, sign in with
+that account instead. Administrators can also manage invites, users and server
+enrollment tokens from the CLI (`atrium admin --help`).
 
 ## 4. Joining an existing mesh
 
@@ -114,7 +128,8 @@ account does not give access to anyone else’s data key.
   no edit controls.
 - **Node owners** can edit their own node settings, volumes/capacities, and
   restart/upgrade their own components.
-- **Administrators** get the **Server** tab in the GUI: users, invite codes,
+- **Administrators** get the **Server** tab in the GUI (through a client), or
+  the `atrium admin` CLI on a headless server: users, invite codes,
   mesh/ingress settings, enrollment tokens via the **Add server** dialog for
   joining an additional server node, rqlite membership, edge resolver and
   mesh-wide node/component overview. Administrators can see all nodes and

@@ -38,11 +38,11 @@ with `--yes`. An explicit `--components` list takes precedence over the preset.
 
 ### Client (`client`)
 
-Local file sync and the local web UI.
+Local file sync, crypto and the **only** embedded web UI/portal.
 
 - Owns this device's data key and performs all encryption/decryption locally.
 - Syncs configured local folders into the owner's encrypted backup on the mesh.
-- Serves the local UI and file API on `127.0.0.1:7360` (`http://127.0.0.1:7360`).
+- Serves the UI and decrypted file API on `127.0.0.1:7360` (`http://127.0.0.1:7360`).
 - Needs a server/control-plane URL. On first sign-in/setup the local client is
   bound to the authenticated account and restarts with owner-scoped sync.
 - Configuration: `~/.config/atrium/client.json` and `client-key.json`.
@@ -78,17 +78,19 @@ second location.
 
 Runs the control plane and coordination services for a mesh.
 
-- Control plane / web UI and management API on port `7361`.
+- Control-plane management API on port `7361` (no web UI).
 - Storage coordinator on port `7362`.
 - Metadata database (rqlite) on ports `4001`/`4002`.
-- The first server bootstraps a new mesh and its first administrator account.
-  Additional servers need a per-admin enrollment token.
+- The first server bootstraps a new mesh and its first administrator account
+  through client onboarding or `atrium admin bootstrap`. Additional servers need
+  a per-admin enrollment token (GUI Server tab or `atrium admin enrollment create`).
 - Configuration: `~/.config/atrium/node.json`.
 - Services: `atrium-rqlited.service` and `atrium-server.service`.
 
-A server does not store user keys or decrypt files. It can run with or without
-the `storage` component; enabling both on an always-on machine is the simplest
-setup.
+A server does not store user keys, decrypt files or serve the web portal.
+Server control comes only from the GUI (through a client) or the CLI. It can run
+with or without the `storage` component; enabling both on an always-on machine
+is the simplest setup.
 
 ### GUI (`gui`)
 
@@ -96,8 +98,9 @@ The native management/desktop app.
 
 - Installs the Tauri webview shell and a launcher (`atrium-gui`, plus
   `~/.local/bin/atrium-ui` and an application-menu entry on Linux).
-- The GUI is a shell over a mesh/local UI connection: it can open the local
-  client (`127.0.0.1:7360`) or a remote server UI from **Preferences → Connections**.
+- The GUI is a shell over a client UI connection: it loads the local client
+  (`127.0.0.1:7360`) and can switch between saved client/gateway URLs in
+  **Preferences → Connections**. Servers do not serve the portal.
 - It does not run a background service.
 - Default selection follows the Client choice: enabled by default when Client
   is selected, disabled by default otherwise.
@@ -145,9 +148,9 @@ sudo atrium components restart
 Re-running `sudo atrium setup` re-applies component selection; existing config
 and data are preserved by component enable/disable operations.
 
-Server installs do not require an owner. The first client onboarding flow
-creates the administrator account and claims the server node. See
-[onboarding.md](onboarding.md).
+Server installs do not require an owner. The first client onboarding flow (or
+`atrium admin bootstrap` on a headless server) creates the administrator account
+and claims the server node. See [onboarding.md](onboarding.md).
 
 Running components report health, version, channel and volume status to the
 control plane. The GUI **Components** tab lists them and lets administrators

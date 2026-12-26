@@ -5,6 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
 
+mod admin;
 mod components;
 mod mesh;
 mod service;
@@ -20,13 +21,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Run this node (control plane, coordinator, storage, entrypoint).
-    Run {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
-    },
-    /// Run the zero-trust server role (control plane + coordinator + storage,
-    /// no data keys or decryption). Same arguments as `run`.
+    /// Run the server role (control-plane API + coordinator; no data keys,
+    /// decryption or web UI).
     Server {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
@@ -36,6 +32,8 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
+    /// Manage server accounts, invites and enrollment tokens without a GUI.
+    Admin(admin::AdminArgs),
     /// Manage installed components (client, storage, server).
     Components {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -66,7 +64,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: mesh::MeshCmd,
     },
-    /// Run the central control plane (web UI + management API).
+    /// Run the central control plane (management API; no web UI).
     Control {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
@@ -92,7 +90,7 @@ fn with_prog(extra: Vec<OsString>) -> Vec<OsString> {
 fn parse_cli_with_leading_config() -> Cli {
     let raw: Vec<OsString> = std::env::args_os().collect();
     let known = [
-        "run", "server", "client", "components", "setup", "storage", "node", "coord", "control", "edge",
+        "server", "client", "admin", "components", "setup", "storage", "node", "coord", "control", "edge",
         "mesh", "upgrade", "service",
     ];
     let found = raw
@@ -141,19 +139,7 @@ async fn main() -> Result<()> {
             println!();
             Ok(())
         }
-        Some(Cmd::Run { args }) => {
-            // Legacy all-in-one trusted-node mode keeps its server-side key
-            // behaviour unless ATRIUM_ZERO_TRUST is explicitly set.
-            if std::env::var_os("ATRIUM_ZERO_TRUST").is_none() {
-                std::env::set_var("ATRIUM_ZERO_TRUST", "0");
-            }
-            let mut v = vec![OsString::from("atrium"), OsString::from("run")];
-            v.extend(args);
-            atrium_node::run_with_args(v).await
-        }
         Some(Cmd::Server { args }) => {
-            std::env::set_var("ATRIUM_ZERO_TRUST", "1");
-            std::env::set_var("ATRIUM_SERVER_ROLE", "1");
             // `atrium server [--config PATH] run ...` forwards the node CLI
             // arguments (including its `run` subcommand) unchanged.
             let mut v = vec![OsString::from("atrium")];
@@ -165,6 +151,7 @@ async fn main() -> Result<()> {
             v.extend(args);
             atrium_client::run_with_args(v).await
         }
+        Some(Cmd::Admin(args)) => admin::run(args).await,
         Some(Cmd::Components { args }) => components::run_with_args(args).await,
         Some(Cmd::Setup { args }) => setup::run(args).await,
         Some(Cmd::Storage { args }) => components::run_storage(args).await,

@@ -20,7 +20,7 @@ cargo test --workspace
 cd local-app/web
 npm install
 npm run typecheck
-npm run build          # writes ../server/static (embedded into atrium)
+npm run build          # writes ../server/static (embedded into atrium-client only)
 npm test               # explorer helper tests
 cd ../..
 
@@ -70,9 +70,9 @@ Run the Rust central control plane on a separate port when `atrium` already
 owns 7361:
 
 ```bash
-ATRIUM_APP_DIR=/tmp/atrium-app ATRIUM_APP_HOST=127.0.0.1 ATRIUM_APP_PORT=7360 \
+ATRIUM_APP_DIR=/tmp/atrium-app ATRIUM_APP_HOST=127.0.0.1 ATRIUM_APP_PORT=7361 \
   ./target/debug/atrium control
-# or from local-app: ATRIUM_APP_PORT=7360 ./run.sh
+# server API only; the UI is served by the client on 7360
 ```
 
 Configure a local client component against that control plane and start the
@@ -83,9 +83,9 @@ sudo ./target/debug/atrium components enable client \
   --server http://127.0.0.1:7361 --volume /tmp/atrium-sync
 ```
 
-The local UI is at <http://127.0.0.1:7360>. Add a personal volume (e.g.
-`/tmp/atrium-sync`) and observe the watcher upload unignored files to the
-three nodes.
+The local client UI is at <http://127.0.0.1:7360>. Add a personal volume (e.g.
+`/tmp/atrium-sync`) and observe the client upload unignored files to the
+three nodes. For headless server administration use `atrium admin ...`.
 
 ## 4. Tailscale multi-machine test
 
@@ -113,8 +113,8 @@ three nodes.
   placement, node loss, repair, quota accounting.
 - Rust control tests (`crates/atrium-control/src/tests.rs`): auth/roles, mesh
   bootstrap, device config, storage summary, quota, notifications,
-  assets/downloads.
-- `crates/atrium-node/tests/restic_rest.rs` also runs the real `restic` and
+  downloads, no-portal/no-key server guarantees.
+- `crates/atrium-storage/tests/restic_rest.rs` also runs the real `restic` and
   `rustic` binaries when installed (CI pins both).
 - CI (`.github/workflows/ci.yml`) runs `cargo build --workspace`,
   `cargo test --workspace`, the Vue + TypeScript build/tests, integration
@@ -155,11 +155,11 @@ three nodes.
   `%ProgramData%\atrium\node.json` + `service.json`, and registers the
   `AtriumNode` **Windows service** running as **SYSTEM** at boot. The service
   (`atrium.exe service`) supervises the `rqlited.exe` replica and
-  `atrium.exe ... run` children, restarting either if it exits; upgrades exit
-  the child and the service starts the new binary. Local UI:
-  `http://localhost:7361` (proxies `/api/*` to the mesh). Logs:
-  `%ProgramData%\atrium\logs\`. Older scheduled-task installs are removed and
-  replaced by the service on reinstall.
+  `atrium.exe server ... run` children, restarting either if it exits; upgrades
+  exit the child and the service starts the new binary. Server port 7361 is the
+  control-plane API only; the UI is served by the client on
+  `http://localhost:7360`. Logs: `%ProgramData%\atrium\logs\`. Older
+  scheduled-task installs are removed and replaced by the service on reinstall.
 
 ## 6. Deploy / installer verification
 

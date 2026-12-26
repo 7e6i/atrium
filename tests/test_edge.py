@@ -71,6 +71,7 @@ def test_edge_fronts_control_plane_and_coordinator(stack, tmp_path):
     atrium = subprocess.Popen(
         [
             str(BIN_DIR / "atrium"),
+            "server",
             "--config",
             str(config),
             "run",

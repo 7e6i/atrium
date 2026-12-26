@@ -61,10 +61,6 @@ fn spawn_gate() -> &'static tokio::sync::Mutex<()> {
 }
 
 async fn spawn_control(coordinator: &str) -> TestServer {
-    spawn_control_with(coordinator, false).await
-}
-
-async fn spawn_control_with(coordinator: &str, zero_trust: bool) -> TestServer {
     let _spawn_guard = spawn_gate().lock().await;
     let dir = std::env::temp_dir().join(format!(
         "atrium-control-test-{}-{}",
@@ -116,8 +112,6 @@ async fn spawn_control_with(coordinator: &str, zero_trust: bool) -> TestServer {
         coordinator: Some(coordinator.to_string()),
         control_url: Some("http://mesh.test".into()),
         rqlite_url: Some(rqlite_url),
-        static_dir: None,
-        zero_trust: Some(if zero_trust { "1".into() } else { "0".into() }),
     };
     let state = build_state(args).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -730,177 +724,28 @@ async fn storage_summary_and_quota_with_mock_coordinator() {
     mock_handle.abort();
 }
 
-/// Coordinator stand-in that only answers `GET /api/repos` with a catalog.
-async fn spawn_mock_catalog(repos: Value) -> (String, JoinHandle<()>) {
-    let app = Router::new()
-        .route("/api/repos", get(mock_repos))
-        .with_state(MockCoord {
-            nodes: json!([]),
-            repos,
-        });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let handle = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), handle)
-}
-
 #[tokio::test]
-async fn repos_catalog_requires_session_and_filters_owners() {
-    let catalog = json!([
-        {"id": "alice", "owner": "alice", "objects": 3, "bytes": 10},
-        {"id": "bob", "owner": "bob", "objects": 5, "bytes": 20}
-    ]);
-    let (coord, mock_handle) = spawn_mock_catalog(catalog).await;
-    let server = spawn_control(&coord).await;
-    let mut http = Http::new(&server.base);
-
-    let (code, _) = http.get("/api/repos").await;
-    assert_eq!(code, StatusCode::UNAUTHORIZED);
-
-    setup_admin(&mut http, "alice", "password123").await;
-    let (code, body) = http.get("/api/repos").await;
-    assert_eq!(code, StatusCode::OK, "{body}");
-    assert_eq!(body["repos"].as_array().unwrap().len(), 2);
-
-    create_member(&mut http, "bob", "password123").await;
-    http.post("/api/auth/logout", json!({})).await;
-    let (code, _) = http
-        .post(
-            "/api/auth/login",
-            json!({"username": "bob", "password": "password123"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK);
-
-    // A member sees only their own repository, with the fields the UI needs.
-    let (code, body) = http.get("/api/repos").await;
-    assert_eq!(code, StatusCode::OK, "{body}");
-    let repos = body["repos"].as_array().unwrap();
-    assert_eq!(repos.len(), 1);
-    assert_eq!(repos[0]["id"], "bob");
-    assert_eq!(repos[0]["owner"], "bob");
-    assert_eq!(repos[0]["objects"], 5);
-    assert_eq!(repos[0]["bytes"], 20);
-
-    mock_handle.abort();
-}
-
-#[tokio::test]
-async fn repos_catalog_reports_an_unreachable_coordinator() {
+async fn server_has_no_repo_or_key_endpoints() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let (code, body) = http.get("/api/repos").await;
-    assert_eq!(code, StatusCode::BAD_GATEWAY, "{body}");
-}
-
-#[tokio::test]
-async fn repo_reads_are_automatically_unlocked_by_password() {
-    let catalog = json!([{"id": "alice", "owner": "alice", "objects": 1, "bytes": 4}]);
-    let (coord, mock_handle) = spawn_mock_catalog(catalog).await;
-    let server = spawn_control(&coord).await;
-    let mut http = Http::new(&server.base);
-    setup_admin(&mut http, "alice", "password123").await;
-
-    // Signing in/setting up automatically creates and unlocks the data key.
-    let (code, key_status) = http.get("/api/keys").await;
-    assert_eq!(code, StatusCode::OK, "{key_status}");
-    assert_eq!(key_status["has_key"], true, "{key_status}");
-    assert_eq!(key_status["unlocked"], true, "{key_status}");
-
-    // Unlocked, but traversal paths are refused before any repository is opened.
     for path in [
-        "/api/repos/alice/snapshots/latest/ls?path=../../etc/passwd",
-        "/api/repos/alice/snapshots/latest/file?path=/etc/passwd",
-        "/api/repos/alice/snapshots/latest%3Alatest/ls",
+        "/api/repos",
+        "/api/repos/alice/snapshots",
+        "/api/repos/alice/tree",
+        "/api/keys",
+        "/api/keys/node-key",
     ] {
         let (code, body) = http.get(path).await;
-        assert_eq!(code, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}: {body}");
     }
-
-    // An owner without a repository is a 404, not a backend error.
-    let (code, body) = http.get("/api/repos/ghost/snapshots").await;
-    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
-
-    // The catalog says alice has a repository, but the mock coordinator cannot
-    // serve nodes, so opening it fails upstream.
-    let (code, body) = http.get("/api/repos/alice/snapshots").await;
-    assert_eq!(code, StatusCode::BAD_GATEWAY, "{body}");
-
-    // Signing out and back in with the same password unlocks automatically.
-    http.post("/api/auth/logout", json!({})).await;
-    let (code, body) = http
-        .post(
-            "/api/auth/login",
-            json!({"username": "alice", "password": "password123"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
-    let (code, key_status) = http.get("/api/keys").await;
-    assert_eq!(code, StatusCode::OK, "{key_status}");
-    assert_eq!(key_status["unlocked"], true, "{key_status}");
-
-    // New accounts get a password-managed key automatically too.
-    create_member(&mut http, "bob", "password123").await;
-    http.post("/api/auth/logout", json!({})).await;
-    let (code, body) = http
-        .post(
-            "/api/auth/login",
-            json!({"username": "bob", "password": "password123"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{body}");
-    let (code, key_status) = http.get("/api/keys").await;
-    assert_eq!(code, StatusCode::OK, "{key_status}");
-    assert_eq!(key_status["has_key"], true, "{key_status}");
-    assert_eq!(key_status["unlocked"], true, "{key_status}");
-    let (code, body) = http.get("/api/repos/alice/snapshots").await;
-    assert_eq!(code, StatusCode::FORBIDDEN, "{body}");
-
-    mock_handle.abort();
 }
 
 #[tokio::test]
-async fn password_change_rewraps_key_and_syncs_nodes() {
+async fn password_change_updates_credentials_without_touching_keys() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
-    let join_token = enrollment_token(&mut http).await;
-    let defaults = json!({
-        "node_id": "alice-node", "owner": "alice", "location": "loc-a",
-        "storage_dir": "/tmp/alice-node", "quota_bytes": 0,
-        "bind_host": "0.0.0.0", "bind_port": 7363,
-        "coordinator_url": "http://127.0.0.1:7362", "advertise_url": "",
-        "enabled": true, "personal_volumes": [], "storage_volumes": [],
-    });
-    let (code, registered) = http
-        .post(
-            "/api/nodes/register",
-            json!({
-                "id": "alice-node", "name": "alice-node", "hostname": "alice-node",
-                "version": "test", "token": join_token, "defaults": defaults,
-            }),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{registered}");
-    let node_token = registered["node_token"].as_str().unwrap().to_string();
-    let (_, before) = http.get("/api/keys").await;
-    let key_id_before = before["key_id"].as_str().unwrap().to_string();
-
-    // The node heartbeat receives the key automatically without manual sends.
-    let (code, status_reply) = http
-        .post_node(
-            "/api/nodes/alice-node/status",
-            &node_token,
-            json!({"hostname": "alice-node", "version": "test", "status": {}}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{status_reply}");
-    assert_eq!(status_reply["key_push"]["key_id"], key_id_before);
-    let first_push = status_reply["key_push"].clone();
-
     let (code, changed) = http
         .post(
             "/api/auth/password",
@@ -908,8 +753,8 @@ async fn password_change_rewraps_key_and_syncs_nodes() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{changed}");
+    assert!(changed["message"].as_str().unwrap_or("").contains("client-held"));
 
-    // Old password no longer works; the new password re-unlocks the same key.
     http.post("/api/auth/logout", json!({})).await;
     let (code, _) = http
         .post(
@@ -925,46 +770,6 @@ async fn password_change_rewraps_key_and_syncs_nodes() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
-    let (_, after) = http.get("/api/keys").await;
-    assert_eq!(after["key_id"], key_id_before);
-    assert_eq!(after["unlocked"], true);
-
-    let (code, status_reply) = http
-        .post_node(
-            "/api/nodes/alice-node/status",
-            &node_token,
-            json!({
-                "hostname": "alice-node", "version": "test",
-                "status": {
-                    "node_key_id": key_id_before,
-                    "key_result": {
-                        "requested_at": first_push["requested_at"],
-                        "ok": true,
-                        "key_id": key_id_before,
-                    }
-                }
-            }),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{status_reply}");
-    assert!(status_reply["key_push"].is_null(), "{status_reply}");
-}
-
-#[test]
-fn snapshot_paths_cannot_escape_the_snapshot() {
-    assert!(repos::valid_snapshot_path(""));
-    assert!(repos::valid_snapshot_path("documents"));
-    assert!(repos::valid_snapshot_path("documents/notes.txt"));
-    assert!(repos::valid_snapshot_path("a.b/c d/e-f_g.txt"));
-
-    assert!(!repos::valid_snapshot_path(".."));
-    assert!(!repos::valid_snapshot_path("../etc/passwd"));
-    assert!(!repos::valid_snapshot_path("documents/../../etc/passwd"));
-    assert!(!repos::valid_snapshot_path("documents/.."));
-    assert!(!repos::valid_snapshot_path("/etc/passwd"));
-    assert!(!repos::valid_snapshot_path("\\windows\\system32"));
-    assert!(!repos::valid_snapshot_path("C:\\Users\\me"));
-    assert!(!repos::valid_snapshot_path("documents/\0notes.txt"));
 }
 
 #[tokio::test]
@@ -1136,21 +941,18 @@ async fn edge_discovers_control_node_from_rqlite_and_proxies() {
 }
 
 #[tokio::test]
-async fn assets_installer_and_download_manifest() {
+async fn server_does_not_serve_the_web_portal() {
     let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     let (code, index) = http.get("/").await;
     assert_eq!(code, StatusCode::OK);
-    assert!(index["raw"]
-        .as_str()
-        .unwrap_or("")
-        .contains("<div id=\"app\">"));
-    let (code, _) = http.get("/install.sh").await;
-    assert_eq!(
-        code,
-        StatusCode::NOT_FOUND,
-        "served installers were removed; joining goes through the setup flow"
-    );
+    assert_eq!(index["service"], "atrium-control");
+    assert!(index["ui"].as_str().unwrap_or("").contains("client"));
+    assert!(!index.to_string().contains("<div id=\"app\">"));
+    for path in ["/assets/index.js", "/login", "/install.sh"] {
+        let (code, _) = http.get(path).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+    }
     let (code, versions) = http.get("/api/downloads/versions").await;
     assert_eq!(code, StatusCode::OK);
     assert!(versions["downloads"].get("atrium").is_some());
@@ -1939,24 +1741,18 @@ async fn user_roles_lists_and_changes_are_admin_only_and_keep_an_admin() {
 }
 
 #[tokio::test]
-async fn zero_trust_server_never_unlocks_keys_and_stores_opaque_vault() {
-    let server = spawn_control_with("http://127.0.0.1:1", true).await;
+async fn server_stores_opaque_vault_only() {
+    let server = spawn_control("http://127.0.0.1:1").await;
     let mut http = Http::new(&server.base);
     setup_admin(&mut http, "alice", "password123").await;
 
-    // Login/setup must not create or unlock a server-side data key.
-    let (status, keys) = http.get("/api/keys").await;
-    assert_eq!(status, StatusCode::OK, "{keys}");
-    assert_eq!(keys["zero_trust"], true, "{keys}");
-    assert_eq!(keys["has_key"], false, "{keys}");
-    assert_eq!(keys["unlocked"], false, "{keys}");
+    // The server has no key endpoint and no server-side repo decryption.
+    let (status, _) = http.get("/api/keys").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = http.get("/api/keys/node-key").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-
-    // Server-side file decryption endpoints are disabled.
-    let (status, body) = http.get("/api/repos/alice/snapshots").await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body["detail"].as_str().unwrap_or("").contains("client"));
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = http.get("/api/repos/alice/snapshots").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The client-encrypted vault blob is stored and returned opaquely.
     let vault = json!({"version": 1, "kdf": "pbkdf2-sha256", "wrapped": "ciphertext"});
@@ -1968,7 +1764,8 @@ async fn zero_trust_server_never_unlocks_keys_and_stores_opaque_vault() {
     assert_eq!(status, StatusCode::OK, "{stored}");
     assert_eq!(stored["vault"], vault);
     let (_, config) = http.get("/api/client/config").await;
-    assert_eq!(config["zero_trust"], true);
+    assert_eq!(config["username"], "alice");
+    assert!(config.get("zero_trust").is_none());
 }
 
 #[tokio::test]

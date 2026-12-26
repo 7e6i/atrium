@@ -647,77 +647,6 @@ pub async fn command_node(
     Ok(Json(json!({"ok": true, "action": action})))
 }
 
-fn node_reports_key(node: &Value, key_id: &str) -> bool {
-    if node["status"]["node_key_id"].as_str() == Some(key_id) {
-        return true;
-    }
-    let result = &node["status"]["key_result"];
-    result["ok"].as_bool() == Some(true) && result["key_id"].as_str() == Some(key_id)
-}
-
-/// Queue the user's current data key for all owned nodes that do not report
-/// it yet. Keys are delivered on the node's next authenticated heartbeat, so
-/// users never copy key files or press "send key".
-pub fn queue_key_for_owner(
-    state: &AppState,
-    owner: &str,
-    key_id: &str,
-    key: &[u8; 32],
-) -> ApiResult<usize> {
-    if state.zero_trust {
-        return Ok(0);
-    }
-    let nodes = load_nodes_checked(state)?;
-    let mut pushes = settings_map(state, "node_key_push");
-    let mut changed = false;
-    let mut queued = 0usize;
-    let now = crate::db::now_ms();
-    for (id, node) in &nodes {
-        let node_owner = node["desired"]["owner"]
-            .as_str()
-            .unwrap_or("default");
-        if node_owner != owner || node["desired"]["enabled"].as_bool() == Some(false) {
-            continue;
-        }
-        if node_reports_key(node, key_id) {
-            if pushes.remove(id).is_some() {
-                changed = true;
-            }
-            continue;
-        }
-        if pushes.get(id).and_then(|p| p["key_id"].as_str()) == Some(key_id) {
-            continue;
-        }
-        pushes.insert(
-            id.clone(),
-            json!({
-                "requested_at": now,
-                "key_id": key_id,
-                "key": atrium_core::crypto::b64(key),
-            }),
-        );
-        changed = true;
-        queued += 1;
-    }
-    if changed {
-        save_settings_map(state, "node_key_push", &pushes)?;
-    }
-    Ok(queued)
-}
-
-/// Deliver the owner's key if one of their sessions unlocked it in this
-/// process (for example while their node is registering or sending heartbeats).
-fn auto_queue_owner_key(state: &AppState, owner: &str) {
-    if state.zero_trust {
-        return;
-    }
-    if let Some((key_id, key)) = crate::keys::unlocked_key_for_user(state, owner) {
-        if let Err(err) = queue_key_for_owner(state, owner, &key_id, &key) {
-            eprintln!("warning: queue encryption key for {owner}: {err:?}");
-        }
-    }
-}
-
 pub async fn node_register(
     State(state): State<Arc<AppState>>,
     _headers: HeaderMap,
@@ -858,9 +787,6 @@ pub async fn node_register(
             token
         }
     };
-    if let Some(owner) = desired["owner"].as_str() {
-        auto_queue_owner_key(&state, owner);
-    }
     crate::storage::trigger_repair(&state);
     Ok(Json(json!({"node_id": id, "desired": desired, "node_token": node_token})))
 }
@@ -926,51 +852,6 @@ pub async fn node_set_storage_volumes(
     })))
 }
 
-/// Receive a node's encrypted live filesystem manifest.
-///
-/// The node watches its Atrium roots and encrypts the relative path list with
-/// the owner's data key; the control plane only stores the ciphertext, so
-/// path names are never at rest in rqlite in plaintext.
-pub async fn node_manifest(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(node_id): Path<String>,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    let tokens = settings_map(&state, "node_tokens");
-    if !tokens.contains_key(&node_id) {
-        return Err(ApiError::forbidden(
-            "Node token is not configured; re-register the node first.",
-        ));
-    }
-    check_node_token(&state, &headers, &node_id)?;
-    let nodes = load_nodes_checked(&state)?;
-    let node = nodes.get(&node_id).ok_or_else(|| {
-        ApiError::not_found("Node is not registered with this mesh.")
-    })?;
-    let owner = node["desired"]["owner"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let owner = if owner.is_empty() { "default".to_string() } else { owner };
-    let payload = body["payload"].as_str().unwrap_or("").trim();
-    if payload.is_empty() {
-        return Err(ApiError::bad_request("Manifest payload is required."));
-    }
-    if payload.len() > 16 * 1024 * 1024 {
-        return Err(ApiError::new(413, "Manifest payload is too large."));
-    }
-    state
-        .db
-        .execute(
-            "INSERT INTO node_manifests(node_id, owner, updated_at, payload) VALUES(?1,?2,?3,?4) ON CONFLICT(node_id) DO UPDATE SET owner=excluded.owner, updated_at=excluded.updated_at, payload=excluded.payload",
-            &[json!(node_id), json!(owner), json!(now_secs()), json!(payload)],
-        )
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(Json(json!({"ok": true})))
-}
-
 pub async fn node_status(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1022,7 +903,6 @@ pub async fn node_status(
     }
 
     let desired = node["desired"].clone();
-    let owner = desired["owner"].as_str().unwrap_or("default").to_string();
     save_nodes(&state, &nodes)?;
     crate::mesh::touch_mesh_node(&state, &node_id);
 
@@ -1040,30 +920,9 @@ pub async fn node_status(
             command = None;
         }
     }
-    let key_push = if state.zero_trust {
-        None
-    } else {
-        let mut pushes = settings_map(&state, "node_key_push");
-        let key_push = pushes.get(&node_id).cloned();
-        if let Some(push) = key_push.as_ref() {
-            let result = &body["status"]["key_result"];
-            if result["requested_at"].as_u64().is_some()
-                && result["requested_at"].as_u64() == push["requested_at"].as_u64()
-            {
-                pushes.remove(&node_id);
-                save_settings_map(&state, "node_key_push", &pushes)?;
-            }
-        }
-        // If the owner is signed in anywhere in the mesh, deliver the key to this
-        // node as soon as it is missing or stale (including newly joined nodes).
-        auto_queue_owner_key(&state, &owner);
-        let pushes = settings_map(&state, "node_key_push");
-        pushes.get(&node_id).cloned()
-    };
     Ok(Json(json!({
         "desired": desired,
         "command": command,
-        "key_push": key_push,
     })))
 }
 
@@ -1170,8 +1029,6 @@ fn redact_other_node(
         status_obj.remove("error");
         status_obj.remove("upgrade");
         if !preserve_id {
-            status_obj.remove("key_result");
-            status_obj.remove("node_key_id");
             status_obj.remove("edge");
         }
         if let Some(sync) = status_obj.get_mut("sync").and_then(|v| v.as_object_mut()) {
@@ -1234,13 +1091,6 @@ pub async fn list_nodes(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let user = require_user(&state, &headers)?;
-    // Opening the Nodes page also catches up key delivery for newly joined
-    // nodes, even after a control-plane restart cleared in-memory sessions.
-    if let Some(key) = crate::keys::session_key(&state, &headers) {
-        if let Some(key_id) = crate::keys::key_id_for(&state, &user.username) {
-            let _ = queue_key_for_owner(&state, &user.username, &key_id, &key);
-        }
-    }
     let items: Vec<Value> = list_node_views_for_user(&state, &user)?
         .into_iter()
         .map(|(_, view)| view)
@@ -1448,11 +1298,9 @@ pub async fn update_node(
     if let Some(obj) = desired.as_object_mut() {
         obj.insert("map_position".into(), merged_position);
     }
-    let owner = desired["owner"].as_str().unwrap_or("default").to_string();
     node["desired"] = desired;
     let view = node_view(node);
     save_nodes(&state, &nodes)?;
-    auto_queue_owner_key(&state, &owner);
     crate::storage::trigger_repair(&state);
     Ok(Json(json!({"node": view})))
 }
@@ -1565,9 +1413,6 @@ pub async fn delete_node(
     }
     nodes.remove(&node_id);
     save_nodes(&state, &nodes)?;
-    let _ = state
-        .db
-        .execute("DELETE FROM node_manifests WHERE node_id = ?1", &[json!(node_id)]);
     Ok(Json(json!({"ok": true})))
 }
 

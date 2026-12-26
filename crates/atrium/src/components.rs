@@ -629,7 +629,7 @@ fn install_gui_launcher() -> Result<()> {
     std::fs::write(&launcher, script)?;
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
     let icon = icon_dir.join("atrium.png");
-    if let Some(bytes) = atrium_server::assets::read_static(Path::new(""), "apple-touch-icon.png") {
+    if let Some(bytes) = atrium_client::assets::read_static(Path::new(""), "apple-touch-icon.png") {
         std::fs::write(&icon, bytes)?;
     }
     let desktop = format!(
@@ -1126,8 +1126,6 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
         format!("ATRIUM_RQLITE_URL=http://127.0.0.1:{rqlite_http_port}"),
         format!("NODE_ID={node_id}"),
         "ATRIUM_MESH_INPROCESS=1".to_string(),
-        "ATRIUM_ZERO_TRUST=1".to_string(),
-        "ATRIUM_SERVER_ROLE=1".to_string(),
         format!("ATRIUM_REPLICATION={replication}"),
         format!("ATRIUM_BOOTSTRAP_TOKEN={bootstrap_token}"),
     ];
@@ -1151,7 +1149,7 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
         println!("Enabled and started {server_unit_name}.service");
         if is_joined {
             println!(
-                "Joined server is syncing mesh metadata; sign in via the existing mesh UI or http://127.0.0.1:{}.",
+                "Joined server is syncing mesh metadata; control the server via the Atrium GUI or CLI (control API http://127.0.0.1:{}).",
                 listen.rsplit(':').next().unwrap_or("7361")
             );
         } else {
@@ -1199,7 +1197,7 @@ fn find_rqlited() -> Result<String> {
 }
 
 fn random_token_hex() -> String {
-    atrium_core::crypto::random_bytes(24)
+    atrium_crypto::random_bytes(24)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

@@ -7,20 +7,14 @@ edition.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
-atrium-backend = { path = "../atrium-backend" }
-atrium-core = { path = "../atrium-core" }
 atrium-control = { path = "../atrium-control" }
 atrium-coord = { path = "../atrium-coord" }
 atrium-server = { path = "../atrium-server" }
-hex.workspace = true
 libc = "0.2"
-notify.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-sha2.workspace = true
-walkdir.workspace = true
 tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]

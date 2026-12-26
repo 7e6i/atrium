@@ -7,10 +7,12 @@ edition.workspace = true
 anyhow.workspace = true
 atrium-backend = { path = "../atrium-backend" }
 atrium-core = { path = "../atrium-core" }
+atrium-crypto = { path = "../atrium-crypto" }
 atrium-server = { path = "../atrium-server" }
 axum.workspace = true
 clap.workspace = true
 hex.workspace = true
+include_dir = "0.7"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

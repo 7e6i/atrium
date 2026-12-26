@@ -421,41 +421,19 @@ pub async fn mesh_bootstrap_handler(
         "warnings": mesh_warnings(&mesh),
     });
     if provider == "local" {
-        let login_key = if !state.zero_trust {
-            Some(crate::keys::ensure_local_key(&state, &username, password)?)
-        } else {
-            None
-        };
         let token = create_session(&state, &username);
         let user = get_user(&state, &username).ok_or_else(|| ApiError::internal("user missing"))?;
-        let mut auth = auth_payload(&state, &headers, &user);
-        if let (Some(dst), Some(src)) = (result.as_object_mut(), auth.as_object_mut()) {
-            for (k, v) in std::mem::take(src) {
-                dst.insert(k, v);
+        let auth = auth_payload(&state, &headers, &user);
+        if let (Some(dst), Some(src)) = (result.as_object_mut(), auth.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
             }
         }
-        let mut response = json_response(
+        return Ok(json_response(
             result,
             StatusCode::OK,
             Some(&crate::auth::session_cookie(&token)),
-        );
-        if let Some(login_key) = login_key {
-            crate::keys::remember_and_cookie(
-                &state,
-                &headers,
-                &token,
-                &username,
-                &login_key.key,
-                &mut response,
-            );
-            crate::keys::sync_key_to_owner_nodes(
-                &state,
-                &username,
-                &login_key.key_id,
-                &login_key.key,
-            );
-        }
-        return Ok(response);
+        ));
     }
     let unauth = crate::auth::unauthenticated_payload(&state, &headers);
     if let (Some(dst), Some(src)) = (result.as_object_mut(), unauth.as_object()) {

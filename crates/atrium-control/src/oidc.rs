@@ -280,25 +280,12 @@ pub async fn oidc_callback_handler(
     } else {
         "/".into()
     };
-    let mut response = Response::builder()
+    Ok(Response::builder()
         .status(StatusCode::FOUND)
         .header(header::LOCATION, location)
         .header(header::SET_COOKIE, session_cookie(&token))
         .body(Body::empty())
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    if !state.zero_trust {
-        let (data_key, key_id) = crate::keys::ensure_oidc_key(&state, &final_username)?;
-        crate::keys::remember_and_cookie(
-            &state,
-            &headers,
-            &token,
-            &final_username,
-            &data_key,
-            &mut response,
-        );
-        crate::keys::sync_key_to_owner_nodes(&state, &final_username, &key_id, &data_key);
-    }
-    Ok(response)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()))
 }
 
 async fn verify_id_token(

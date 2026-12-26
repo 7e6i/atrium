@@ -1,7 +1,7 @@
 use crate::config::{cache_dir, expand_tilde, ClientConfig, VolumeConfig};
 use anyhow::{Context, Result};
 use atrium_backend::{BackupSpec, Entry, FleetConfig, Repo, SnapshotInfo};
-use atrium_core::crypto::{open, repo_password, seal, KEY_LEN};
+use atrium_crypto::{open, repo_password, seal, KEY_LEN};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

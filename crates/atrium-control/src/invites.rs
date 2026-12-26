@@ -203,33 +203,11 @@ pub async fn register_handler(
         .map_err(|e| ApiError::internal(e.to_string()))?;
     invites.remove(&token);
     save_invites(&state, &invites)?;
-    let login_key = if !state.zero_trust {
-        Some(crate::keys::ensure_local_key(&state, &username, password)?)
-    } else {
-        None
-    };
     let session = create_session(&state, &username);
     let user = get_user(&state, &username).ok_or_else(|| ApiError::internal("user missing"))?;
-    let mut response = json_response(
+    Ok(json_response(
         auth_payload(&state, &headers, &user),
         StatusCode::OK,
         Some(&session_cookie(&session)),
-    );
-    if let Some(login_key) = login_key {
-        crate::keys::remember_and_cookie(
-            &state,
-            &headers,
-            &session,
-            &username,
-            &login_key.key,
-            &mut response,
-        );
-        crate::keys::sync_key_to_owner_nodes(
-            &state,
-            &username,
-            &login_key.key_id,
-            &login_key.key,
-        );
-    }
-    Ok(response)
+    ))
 }

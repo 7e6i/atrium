@@ -26,29 +26,30 @@ The user's data key is the only secret:
 repo_password = sha256("atrium-repo-password-v1" || data_key || owner)
 ```
 
-There is no separate encryption passphrase. On account setup/login a random
-per-user data key is created and stored in `user_keys` wrapped by a KEK derived
-from the account's login password (PBKDF2-SHA256, 600k iterations). Signing in
-unwraps it automatically and sets the HttpOnly key cookie; changing the
-password re-wraps the same data key so existing backups stay readable.
+There is no separate encryption passphrase. The data key is generated and held
+by the **client component** in `~/.config/atrium/client-key.json` (mode 0600 on
+Linux/macOS, `%ProgramData%\atrium\client-key.json` on Windows). It can be
+backed up as an opaque encrypted vault blob on the server (`atrium client key
+backup`) and restored locally on another device with the vault passphrase
+(`atrium client key restore`).
 
-Nodes receive the data key automatically over their authenticated heartbeat
-(`node_key_push`), delivered to each owned node from the control plane while
-the owner is signed in. Nodes store it in `~/.config/atrium/node-key.json`
-(`0600`) on Linux and `%ProgramData%\atrium\node-key.json` on Windows. There
-are no key files to copy or "send key" buttons. A node without a key refuses
-to back up rather than upload plaintext.
+Server components (`server`, `control`, `coord`, `storage`) never create,
+unwrap, store or deliver data keys and cannot decrypt files. The control plane
+does not store `user_keys`, never sets an `atrium_key` cookie, has no key-push
+channel and exposes no `/api/keys` or `/api/keys/node-key` endpoints. Changing
+the account password only updates credentials on the server; the client-held
+key is untouched.
 
 ## Threat model
 
 | Adversary | Can read data? |
 |---|---|
 | Storage node operator | no — sees ciphertext, sizes, timings |
-| Stolen disk from a node | no |
-| Control plane database only | no — wrapped keys and ciphertext |
-| Compromised control plane while unlocked | yes — it can derive/receive the key |
-| Device key file theft | yes for that user's pool data |
-| Lost device without a key file | no |
+| Stolen disk from a server or storage node | no |
+| Control plane / metadata database | no — ciphertext and opaque vault blobs only |
+| Compromised server process | no — no data key is ever present on a server |
+| Compromised client process/device with its key | yes for that user's pool data |
+| Lost device without a key/vault backup | no |
 
 Repository password rotation (add a key) is cheap. Rotating the *data key*
 means rewriting the repository; that is a separate, offline operation.
@@ -61,14 +62,14 @@ means rewriting the repository; that is a separate, offline operation.
 2. **No per-file access control inside a repository.** One owner, one
    repository. Sharing a single file means restoring/copying it, not granting a
    node read access.
-3. **Portal operations require an unlocked session.** Browsing, downloading and
-   uploading derive the repository password from the unlocked data key and run
-   in-process in the control plane; uploaded bytes are encrypted into the
-   repository before they reach storage, and the data key never goes to the
-   browser.
-4. **OIDC accounts have no local password.** Their data key is wrapped with a
-   mesh-wide secret stored in rqlite, so a database compromise exposes those
-   keys; local password accounts remain wrapped by the account password.
+3. **The web portal runs on the client.** Browsing, downloading and uploading
+   are served by the client daemon on loopback, which derives the repository
+   password from its local data key, encrypts/decrypts locally and streams
+   results to the browser. The browser never receives the raw key. A future
+   remote web gateway uses the same client-side crypto path.
+4. **OIDC vs local accounts.** Both still need a client-held key; the server
+   stores only the opaque client-encrypted vault blob, never a server-wrapped
+   key.
 
 ## What we removed
 

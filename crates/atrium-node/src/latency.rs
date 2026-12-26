@@ -110,7 +110,10 @@ async fn probe_peer(client: Client, target: PeerTarget) -> Option<LatencySample>
         return None;
     }
     let rtt_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-    let measured_at = (atrium_core::now_ms() as f64) / 1000.0;
+    let measured_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
     Some(LatencySample {
         to_node: target.id,
         rtt_ms,

@@ -12,6 +12,7 @@ atrium-node = { path = "../atrium-node" }
 atrium-control = { path = "../atrium-control" }
 atrium-coord = { path = "../atrium-coord" }
 atrium-core = { path = "../atrium-core" }
+atrium-crypto = { path = "../atrium-crypto" }
 atrium-storage = { path = "../atrium-storage" }
 atrium-rqlite = { path = "../atrium-rqlite" }
 atrium-server = { path = "../atrium-server" }

@@ -5,7 +5,9 @@ plaintext working copy on each node, backed by encrypted, deduplicated
 snapshots spread across your own storage nodes.
 
 One binary runs one **node** per machine with every role built in: storage,
-rqlite voter, coordinator, control plane (web UI), and an optional entrypoint.
+rqlite voter, coordinator, control plane (management API), and an optional
+entrypoint. The Vue web portal is embedded and served only by the **client**
+component; server components never decrypt files or serve HTML.
 Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
 **restic-format repositories** managed by `rustic_core`.
 
@@ -51,7 +53,8 @@ On Linux, `sudo /usr/local/bin/atrium setup` offers independent components:
 - **Server** (default off) — control plane/coordination and rqlite
   (`atrium-rqlited.service` + `atrium-server.service`). Setup presets or
   `--components server,storage` select them; first server bootstraps a mesh,
-  additional servers require a per-admin enrollment token from the Server tab.
+  additional servers require a per-admin enrollment token from the Server tab
+  or `atrium admin enrollment create`.
 
 The install scripts stage the binary without privileges, then prompt for
 sudo/UAC to install the system binary and run setup. The explicit
@@ -75,7 +78,7 @@ sudo atrium components disable client
 
 See [`docs/components.md`](docs/components.md) for what each component does and recommended machine layouts, and [`docs/config.md`](docs/config.md) for config file locations, defaults, ports, and capacity/usage terminology.
 
-Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved local/remote connections in **Preferences → Connections**.
+Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The GUI always loads a client UI; it can switch between saved local/remote client connections in **Preferences → Connections**. Server administration is done through the GUI (via a client) or the `atrium admin` CLI.
 
 macOS uses the same `install.sh` as Linux; it installs the macOS universal
 binary into `/usr/local/bin` and runs `sudo /usr/local/bin/atrium setup` for
@@ -101,8 +104,9 @@ component is selected), configures the chosen components under
 as SYSTEM at boot). The service supervisor reads
 `%ProgramData%\atrium\components.json` and starts/stops only enabled
 components, so `atrium.exe components enable|disable client|storage|server`
-works later without reinstalling. Client UI: <http://localhost:7360>; server
-admin UI: <http://localhost:7361>.
+works later without reinstalling. Client UI: <http://localhost:7360>. Server
+components expose only the control-plane API on port 7361 (no web UI); manage
+them with the client GUI or `atrium admin ...`.
 
 To add another server to an existing mesh, run the installer there and join it
 with the mesh URL and per-admin enrollment token from the **Add server** dialog
@@ -143,10 +147,9 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 
 - **`atrium storage volume list|add|remove`** — manage explicit storage
   volumes after install.
-- **`atrium run`** — runs the local node stack: storage, rqlite voter,
-  coordinator, control plane/UI, and optional entrypoint at
-  `http://localhost:7361`. Snapshots Atrium roots into the owner's repository
-  and reports status to the mesh.
+- **`atrium admin bootstrap|invite|user|enrollment`** — headless server control:
+  create the first admin/mesh, manage invites, user roles and server
+  enrollment tokens without a GUI.
 - **`atrium setup`** — choose and configure components (client, storage,
   server, GUI) and install system services. The server preset bootstraps the
   first server; pass `--mesh-url` and a per-admin enrollment token via
@@ -156,7 +159,7 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
   restic REST protocol, with per-volume hard capacity limits.
 - **`atrium coord`** — coordinator capability: node registry/health, repository
   catalog, object placement, repair, prune leases.
-- **`atrium control`** — control plane (web UI + management API): users,
+- **`atrium control`** — control plane (management API, no web UI): users,
   sessions, nodes, desired config, mesh config, enrollment tokens,
   usage/capacity, installers, node directory, ingress.
 - **`atrium mesh status|reset`** — local mesh metadata helpers.
@@ -168,7 +171,8 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
   updates; the GUI has a matching **Notify me of pre-releases** preference.
 
 The Vue + TypeScript frontend in `local-app/web/` builds to
-`local-app/server/static` and is embedded in `atrium` at compile time.
+`local-app/server/static` and is embedded in the **client** crate at compile
+time. Server and node binaries do not embed or serve it.
 
 Everything compiles on Linux, macOS, and Windows. This is an **alpha**: expect
 breaking changes without migrations.
@@ -202,12 +206,12 @@ rqlite: users/nodes · node registry + locations · repos
 - **Escape hatch**: the format is restic's. `restic -r
   rest:http://node:7363/repos/<owner>/ snapshots` works.
 
-Ports: `7361` control plane/web UI, `7362` coordinator, `7363` storage,
+Ports: `7361` control-plane API, `7362` coordinator, `7363` storage, `7360` client UI,
 `4001`/`4002` rqlite HTTP/Raft.
 
 ## Atrium roots, ignore rules and capacity
 
-- **Atrium roots**: in the mesh UI add folders whose contents become part of
+- **Atrium roots**: in the client UI add folders whose contents become part of
   your logical Atrium. Everything inside a root is snapshotted; a second root
   can live on another drive.
 - **Ignore patterns** per root, seeded with common noise/secrets: `.git`,
@@ -240,10 +244,12 @@ they are on `PATH`; CI installs both pinned versions.
 - `crates/atrium-backend` — pinned `rustic_core` wrapper + fleet backend
 - `crates/atrium-node` — storage node (restic REST protocol)
 - `crates/atrium-coord` — placement, repair, leases
-- `crates/atrium-control` — control plane + embedded UI
-- `crates/atrium-node` — node runtime (root snapshots, node lifecycle)
-- `crates/atrium-core` — shared records and key primitives
-- `crates/atrium-server`, `crates/atrium` — embedded assets and the CLI
+- `crates/atrium-control` — control plane API (no UI, no crypto)
+- `crates/atrium-client` — client sync/crypto + the only embedded web UI
+- `crates/atrium-node` — server node runtime (no crypto, no UI)
+- `crates/atrium-core` — shared metadata records (no crypto)
+- `crates/atrium-crypto` — client-side encryption/key primitives (client and backend tooling only)
+- `crates/atrium-server`, `crates/atrium` — shared server helpers and the CLI
 
 ## Documentation
 
@@ -260,10 +266,10 @@ they are on `PATH`; CI installs both pinned versions.
 
 ## What's missing
 
-- Restore to a chosen folder from the portal (browsing and file download work;
-  nodes already pull files that are missing locally).
+- Restore to a chosen folder from the client UI (browsing and file download
+  work; clients already pull files that are missing locally).
 - Conflict copies for divergent edits on two nodes.
-- Automatic node key enrollment; export/copy the key file for now.
+- Device pairing/QR key transfer (keys stay on clients; use `atrium client key backup|restore` for now).
 - Automatic repair scheduling (repair is an explicit coordinator call).
 - Metadata is only partially hidden: file names are inside encrypted trees, but
   object sizes/timings and the owner-scoped repository id are visible.

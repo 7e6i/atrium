@@ -68,6 +68,5 @@ pub async fn client_config_handler(
         "role": user.role,
         "coordinator_url": state.coordinator_url,
         "control_url": state.control_url,
-        "zero_trust": state.zero_trust,
     })))
 }

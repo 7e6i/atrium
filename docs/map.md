@@ -1,6 +1,6 @@
 # Map page, 3D globe, map positions and node latency monitoring
 
-The portal **Map** page (`/map`) shows a 3D globe with the mesh's nodes, their
+The client portal **Map** page (`/map`) shows a 3D globe with the mesh's nodes, their
 rough position, and how reachable they are from each other. It is a normal
 authenticated page in the navbar between Atrium and Map.
 
@@ -84,7 +84,7 @@ Markers are clustered by proximity, not by ZIP:
   popup. Latency pills/medians are unchanged.
 
 ZIP / postal normalization is shared by the backend and `postal.ts` in the
-portal:
+the client UI:
 
 - Location `10001` -> `10001`
 - Location `10001-1234`, `10001 1234`, `10001 - 1234` -> `10001`
@@ -109,7 +109,7 @@ The map panel uses **MapLibre GL JS** (`maplibre-gl`, v5) with its native
   Three.js and is a larger, more bespoke bundle.
 - CesiumJS has a full 3D globe and imagery stack, but is multi-megabyte with
   separate static worker/assets and typically an ion token, which is heavy for
-  this single-page portal.
+  the client single-page UI.
 
 MapLibre provides true 3D globe projection with proportional distances while
 rotating/panning, smooth zoom-in, custom HTML markers, popups, attribution and
@@ -136,7 +136,7 @@ OpenStreetMap raster tiles with no API token, and builds cleanly with Vite
   attribution controls are shown in the corners.
 - **Bundle-size implications:** MapLibre GL JS adds roughly 930 KB minified /
   ~250 KB gzipped of JavaScript plus ~55 KB minified (~3.7 KB gzipped) of CSS.
-  The portal bundle grows from ~341 KB min / ~108 KB gz to ~1.27 MB min /
+  The client UI bundle grows from ~341 KB min / ~108 KB gz to ~1.27 MB min /
   ~356 KB gz. Vite warns about chunks over 500 kB; this is expected for a
   WebGL renderer and could later be split with a dynamic import if the Map page
   is lazy-loaded.

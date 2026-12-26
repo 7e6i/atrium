@@ -1,20 +1,27 @@
 # API endpoints
 
-Every node runs the control plane, coordinator and storage in the same process;
-the web UI, CLI and nodes all talk to this one API. All payloads are JSON and
-everything except registration, login and the coordinator's storage registry
-requires a session cookie. See `docs/glossary.md` for terminology.
+The control plane, coordinator and storage APIs are JSON APIs. The Vue web
+portal is served only by the **client** on `http://127.0.0.1:7360`; it talks to
+the local client file/UI API, and proxies non-file requests (auth, mesh, admin,
+nodes, map) to the server's control-plane API. Server components serve no HTML
+or embedded bundle (`GET /` is a small JSON status response). All payloads are
+JSON and everything except registration, login and the coordinator's storage
+registry requires a session cookie. See `docs/glossary.md` for terminology.
 
-## Auth and keys
+## Auth
 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/auth/setup` / `login` / `logout`, GET `/api/auth/me` | Accounts/sessions; first account is admin |
 | GET | `/api/auth/providers` | Auth mode and enabled providers |
-| GET | `/api/auth/oidc/login` / callback | OIDC Authorization Code + PKCE (when configured) |
-| POST | `/api/auth/password` | Change the local account password |
-| GET | `/api/keys` | Encryption key status (has_key, unlocked, key_id); managed automatically from the account password |
-| GET | `/api/keys/node-key` | Export the unlocked data key for diagnostics/tooling (the UI/device provisioning is automatic) |
+| POST | `/api/auth/oidc/login` / callback | OIDC Authorization Code + PKCE (when configured) |
+| POST | `/api/auth/password` | Change the local account password (credentials only; keys stay on clients) |
+
+The server has no `/api/keys` or `/api/keys/node-key` endpoints and never holds
+data keys. Client-local key status lives at `/api/keys` on the client's
+`127.0.0.1:7360` listener. There is no `/api/nodes/{id}/manifest` endpoint: the
+client keeps its own encrypted tree cache and server nodes do not publish live
+manifests.
 
 ## Mesh and users
 
@@ -41,7 +48,6 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 | GET | `/api/nodes` | All nodes with owner, roots, storage volumes, status |
 | PUT/DELETE | `/api/nodes/{id}` | Update desired config / remove a node |
 | POST | `/api/nodes/{id}/status` | Node heartbeat + status (requires `x-node-token`) |
-| POST | `/api/nodes/{id}/manifest` | Node publishes its encrypted live filesystem manifest (requires `x-node-token`) |
 | POST | `/api/nodes/{id}/desired` | Node pushes its local desired config (requires `x-node-token`) |
 | POST | `/api/nodes/{id}/storage-volumes` | Local storage component syncs its configured volumes (requires `x-node-token`) |
 | POST | `/api/nodes/upgrade`, `/api/nodes/{id}/upgrade` | Request a stable upgrade |
@@ -56,20 +62,22 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 |---|---|---|
 | GET | `/api/client/vault` | Authenticated: fetch the user's opaque client-encrypted key vault blob |
 | PUT | `/api/client/vault` | Authenticated: store an opaque client-encrypted key vault (`{"vault": ...}`); server never decrypts it |
-| GET | `/api/client/config` | Authenticated: client bootstrap hints (`coordinator_url`, `control_url`, `zero_trust`) |
+| GET | `/api/client/config` | Authenticated: client bootstrap hints (`coordinator_url`, `control_url`) |
 
-In zero-trust mode (`ATRIUM_ZERO_TRUST=1`, default for `atrium control` and
-`atrium server`), `/api/keys` reports no server key, `/api/keys/node-key` is
-403, `atrium_key` cookies are never set, and server-side repository
-browse/upload endpoints return 403. Files are decrypted only by `atrium client`
-on loopback (`http://127.0.0.1:7361`). See `docs/zero-trust.md`.
+Server-side repository browse/upload endpoints (`/api/repos*`) are absent from
+the control plane; those paths currently return the server's JSON 404. Files
+are encrypted/decrypted only by `atrium client`, which serves the explorer
+compatibility endpoints locally at `http://127.0.0.1:7360`. See
+`docs/zero-trust.md`.
 
-## Atrium explorer
+## Client-local explorer/UI endpoints
+
+These endpoints are served by the **client** listener (`127.0.0.1:7360`), not the server:
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/repos` | Repository catalog for the signed-in owner |
-| GET | `/api/repos/{owner}/tree?path=...` | Logical Atrium: newest snapshot of every node/root merged with live manifests; returns `nodes` columns and per-entry `nodes: {id: local\|synced\|cloud}` |
+| GET | `/api/repos/{owner}/tree?path=...` | Logical Atrium: newest snapshot of every root merged by the client; returns `nodes` columns and per-entry `nodes: {id: local\|synced\|cloud}` |
 | GET | `/api/repos/{owner}/tree/all` (or `?recursive=1`) | Whole logical Atrium as one flat entry list for browser caching/search; `truncated: true` with no entries above the server limit so clients fall back to folder browsing |
 | POST | `/api/repos/{owner}/tree/upload?path=...` | Upload raw file bytes (up to 16 MiB) into the owner's backup as cloud-only snapshot content; replaces an existing file at that path, rejects folder/parent conflicts |
 | GET | `/api/repos/{owner}/tree/file?path=...` | Download a file from the logical Atrium |

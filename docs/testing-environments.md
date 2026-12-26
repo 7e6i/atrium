@@ -67,7 +67,8 @@ universal macOS app (`universal-apple-darwin` `.app`/`.dmg`) on a macOS host
 (Xcode CLT, Rust targets, Node 26, Tauri CLI v2). This build is local-only; the
 `Release` workflow does not build or publish macOS artifacts.
 
-The Tauri app currently requires a running local client service on
-`127.0.0.1:7360` (`atrium client run`). The root `atrium` CLI builds on Linux,
+The Tauri app requires a running local client service on
+`127.0.0.1:7360` (`atrium client run`); on macOS the same URL works in a plain
+browser if the Tauri app is not built. The root `atrium` CLI builds on Linux,
 macOS and Windows; installers and system services in `install.sh`/`install.ps1`
 are Linux/Windows only for now.

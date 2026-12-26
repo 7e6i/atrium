@@ -10,11 +10,11 @@ be in the UI.
 - **Atrium root** — a physical folder on a node (default `~/Atrium`) whose
   contents are part of the logical Atrium. Extra roots are allowed, with
   per-folder overrides.
-- **Node** — an installed instance of Atrium on a machine (the daemon + its
-  storage + its control plane). Every node runs the same code with the same
-  capabilities; what differs is configuration (owner, location, Atrium roots,
-  storage volumes) and which node enables the edge. Use "node" in UI, CLI and
-  docs — never "device" or "agent" for an installed instance.
+- **Node** — an installed instance of Atrium on a machine running one or more
+  components (server, storage, client). Server components hold metadata and
+  ciphertext; only a **client** component holds keys, decrypts files and serves
+  the web portal. Use "node" in UI, CLI and docs — never "device" or "agent" for
+  an installed instance.
 - **Edge** — an optional read-only resolver service on a full node, enabled
   per node by an administrator from the Mesh page. It runs on its own port
   (default `8081`) and returns only the active nodes' Tailscale IP addresses
@@ -42,17 +42,21 @@ be in the UI.
 
 ## Roles
 
-Every node runs the control plane, storage coordinator and storage. Any
-number of chosen nodes may additionally enable the read-only Edge resolver.
-These are capabilities, not separate install types.
+Components are selected per machine (client, storage, server, gui). The
+server role runs the control-plane API, coordinator and rqlite; storage can run
+alongside it or on other machines; a client holds keys, performs crypto/sync
+and serves the web UI. Any number of chosen nodes may additionally enable the
+read-only Edge resolver.
 
-- **Control plane** — accounts, sessions, nodes, mesh config, capacity/usage UI,
-  installers, ingress. Runs on port 7361.
+- **Control plane** — accounts, sessions, nodes, mesh config, capacity/usage
+  APIs, installers, ingress. Runs on port 7361; no web UI and no decryption.
 - **Storage coordinator** — the placement/registry service: node registry and
   health, repository catalog, object placement, repair, prune leases. Runs on
   port 7362 on every node; all instances share the same rqlite metadata, so
   any node's coordinator gives the same answers. Not the web load balancer.
 - **Storage** — serves restic repositories over HTTP. Runs on port 7363.
+- **Client** — holds the data key, syncs files, decrypts locally and serves the
+  only web portal/UI on port 7360.
 - **Edge resolver** — optional read-only IP discovery service described above.
   Separate listener (default port `8081`), returns active Tailscale IPs only;
   no control-plane routes, no proxying, no loopback.
@@ -81,20 +85,20 @@ These are capabilities, not separate install types.
   from pruning at once.
 - **Residency** — where a path is allowed to live: `local` (node only, never
   snapshot), `sync` (node + pool; default for files in an Atrium root),
-  `cloud` (pool only; default for portal uploads).
+  `cloud` (pool only; default for client portal uploads).
 
 ## Live status
 
-Per-node explorer status comes from the node's **live manifest**, a short-lived
-encrypted list of paths currently on that node's disk, maintained by the
-filesystem watcher. It is derived metadata, never a replacement for snapshots.
+The client explorer reads snapshots (and its encrypted local tree cache) from
+the fleet; files synced by other clients appear after their snapshots commit.
 
 - **Local** — present on this node's disk, but this version is not in a
   committed snapshot yet (waiting to upload / changed since the last backup).
 - **Synced** — present on this node and committed in a snapshot. The Replicas
   column separately shows how many storage nodes hold the snapshot's objects.
-- **Cloud only** — present in a committed snapshot but not on this node's disk
-  (downloadable from the portal; a restore pass can materialize it locally).
+- **Cloud only** — present in a committed snapshot but not on this client's
+  disk (downloadable from the client portal; a restore pass can materialize it
+  locally).
 
 ## Capacity and usage
 
@@ -113,7 +117,8 @@ filesystem watcher. It is derived metadata, never a replacement for snapshots.
 
 - `80` / `8080` — optional tailnet reverse-proxy entrypoint (`--edge-bind`)
 - `8081` — read-only Edge resolver (admin-enabled on chosen full nodes)
-- `7361` — control plane / web UI
+- `7360` — client web UI / file API (the only portal)
+- `7361` — control-plane API (no web UI)
 - `7362` — storage coordinator (on every node)
 - `7363` — storage
 - `4001` / `4002` — rqlite HTTP / Raft

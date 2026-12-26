@@ -46,8 +46,8 @@ change them.
 
 | Service | Port |
 |---|---|
-| Client local UI / API | `7360` |
-| Control plane / web UI | `7361` |
+| Client web UI / file API (only portal) | `7360` |
+| Control-plane API (no web UI) | `7361` |
 | Storage coordinator | `7362` |
 | Storage | `7363` |
 | rqlite HTTP / Raft | `4001` / `4002` |
@@ -143,9 +143,9 @@ sudo atrium components restart
 
 The API and GUI expose the same storage capacities, owner allowances,
 locations and volume paths. On first install, the administrator account is
-created through the **client onboarding flow** (or the server web UI fallback),
-not by a config file; clients bind their owner automatically during sign-in or
-account setup. See [onboarding.md](onboarding.md).
+created through the **client onboarding flow** or `atrium admin bootstrap` on a
+headless server; server components serve no web UI. Clients bind their owner
+automatically during sign-in or account setup. See [onboarding.md](onboarding.md).
 
 ## Keys and security
 

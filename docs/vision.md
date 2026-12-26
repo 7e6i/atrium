@@ -15,9 +15,10 @@ typically 2–10 people. They already trust one another and are not trying to de
 other.
 
 **Shape.** Every member runs Atrium on their own machine (desktop, laptop, home server, NAS).
-Each install is a full node: it can store data, serve the web UI and control plane, and take
-part in the mesh. There is no central operator, no tenant/operator split, and no "customer"
-role — everyone is a full participant.
+Each install is a node made of selected components: clients hold keys, decrypt files, sync
+and serve the web portal; servers hold the control-plane API, coordinator and metadata; storage
+nodes hold ciphertext blobs. There is no central operator, no tenant/operator split, and no
+"customer" role — everyone is a full participant.
 
 **Economics.** Free. Members contribute disk capacity they already own, and the pool is shared
 among the group. There is no billing, no quota market, and no external cloud dependency
@@ -114,9 +115,9 @@ proxy/gateway in front of storage nodes.
 
 ### Client-side keys and true end-to-end encryption
 
-Today's restic encryption hides content from storage disks, but the control plane unwraps the
-user's data key on login and performs portal uploads/browsing/repair server-side. A public
-service assuming a distrusted coordinator would need:
+Restic encryption hides content from storage disks, and the current architecture keeps keys,
+decryption and portal uploads/browsing on the client component; servers never handle plaintext
+or data keys. A public service assuming a distrusted coordinator would still need:
 
 - Key unwrapping and restic operations moved to clients (WASM in the browser or the local
   agent/phone app).

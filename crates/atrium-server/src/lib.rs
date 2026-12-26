@@ -1,8 +1,7 @@
-//! Shared server pieces used by every Atrium role: the embedded web bundle,
-//! version reporting/update checks, and the loopback guard that protects
-//! trusted-local routes.
+//! Shared server pieces: version reporting/update checks, component heartbeats
+//! and the loopback guard used by local routes. The web UI bundle is embedded
+//! only by `atrium-client`.
 
-pub mod assets;
 pub mod component_heartbeat;
 pub mod guard;
 pub mod version;

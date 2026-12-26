@@ -1,3 +1,5 @@
+> Note: the portal described below now ships only in the client component; server components serve no web UI, hold no keys, and perform no decryption. The historical notes below describe the earlier server-side portal.
+
 # Switching Atrium to rustic
 
 Status: plan for `dev2`. `dev` keeps shipping the current engine until parity.

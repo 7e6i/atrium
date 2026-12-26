@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use atrium_core::crypto::{
+use atrium_crypto::{
     b64, derive_kek, open, random_bytes, seal, to_key, unb64, DEFAULT_ITERATIONS, KEY_LEN, SALT_LEN,
 };
 use serde_json::{json, Value};

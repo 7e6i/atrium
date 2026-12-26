@@ -76,9 +76,18 @@ rqlited -node-id local -http-addr 127.0.0.1:4001 -raft-addr 127.0.0.1:4002 \
 ATRIUM_RQLITE_URL=http://127.0.0.1:4001 atrium control --bind 127.0.0.1:7361
 ```
 
-Open <http://127.0.0.1:7361> and choose **Create a new mesh** (first-run
-setup). Use **Mesh & ingress** to manage node directory/ingress, and **Add
-server** to mint per-admin enrollment tokens.
+Server `7361` is the control-plane API only (no web portal). Bootstrap the
+first admin/mesh from the CLI:
+
+```bash
+atrium admin bootstrap --server http://127.0.0.1:7361 \
+  --username admin --mesh-name atrium
+```
+
+Then start a client (`atrium client init --server http://127.0.0.1:7361 ...`
+and `atrium client run`) and open <http://127.0.0.1:7360> for the UI. Use the
+GUI Server tab or `atrium admin enrollment create` to mint per-admin enrollment
+tokens, and `atrium admin invite create` for invites.
 
 ## Delete/reset a mesh (test onboarding again)
 
@@ -92,5 +101,4 @@ ATRIUM_RQLITE_URL=http://127.0.0.1:4001 atrium mesh reset --yes
 ATRIUM_RQLITE_URL=http://127.0.0.1:4001 atrium mesh reset --yes --local
 ```
 
-Reload the control-plane page and first-time **Create a new mesh** setup will
-be available again.
+Reload the client UI (`http://127.0.0.1:7360`) and first-time onboarding will be available again.

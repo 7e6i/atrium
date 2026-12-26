@@ -1,6 +1,6 @@
 use crate::db::Db;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub struct AppState {
     pub db: Arc<Db>,
@@ -8,17 +8,8 @@ pub struct AppState {
     pub app_dir: PathBuf,
     pub coordinator_url: String,
     pub control_url: String,
-    pub static_dir: PathBuf,
+    /// Source/binary root used only by the optional binary download helper.
     pub repo_root: PathBuf,
-    /// Session cookie token -> unwrapped data key, cleared on logout.
-    pub unlocked: Mutex<std::collections::HashMap<String, [u8; 32]>>,
-    /// Username -> unwrapped data key for any active session in this process.
-    /// Lets node heartbeats deliver the key automatically while the user is
-    /// signed in, without waiting for another login.
-    pub unlocked_users: Mutex<std::collections::HashMap<String, [u8; 32]>>,
-    /// Zero-trust server mode: the server authenticates and routes but never
-    /// unwraps, stores or delivers user data keys and never decrypts files.
-    pub zero_trust: bool,
 }
 
 impl AppState {

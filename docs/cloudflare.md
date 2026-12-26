@@ -1,16 +1,13 @@
 # Cloudflare Tunnel + Access (optional public entry point)
 
-Atrium's default entry point is tailnet-only: `mesh.example.com` is a plain DNS A
-record pointing at an always-on node's Tailscale IP, so only devices on the
-tailnet can reach the web UI, and the username/password login is protected by
-the tailnet perimeter.
-
-This document is the **low-maintenance public option** for later — mainly when
-a mobile app needs to reach the mesh without the Tailscale app. It uses only
-Cloudflare: **Cloudflare Tunnel** gives one public HTTPS name that
-load-balances across every node's own web UI, and **Cloudflare Access**
-(Zero Trust) does the internet-facing authentication for us, so there is no
-public login surface of our own to maintain.
+Atrium's server components expose only the JSON control-plane API; they serve
+no web portal. This document is the **low-maintenance public option** for later
+— mainly when a remote app or a future client **web gateway** needs to reach a
+client without the Tailscale app. It uses Cloudflare: **Cloudflare Tunnel**
+gives one public HTTPS name and **Cloudflare Access** (Zero Trust) does the
+internet-facing authentication. Do not expose a server as a browser portal:
+browser file access must terminate at a client gateway so decryption stays on
+the client.
 
 Nothing here is required for the tailnet-only setup; keep this as a recipe for
 when it is needed.
@@ -22,22 +19,18 @@ browser/app ──HTTPS──> mesh.example.com (Cloudflare edge)
                          │  TLS, DDoS/WAF, Access login (Google/OTP/…)
                          │
                   Cloudflare Tunnel
-                    ├── cloudflared on node A ──> http://127.0.0.1:7361 (node A UI)
-                    ├── cloudflared on node B ──> http://127.0.0.1:7361 (node B UI)
-                    └── cloudflared on node C ──> http://127.0.0.1:7361 (node C UI)
+                    └── cloudflared on a client/gateway host ──> http://127.0.0.1:7360
 ```
 
-- Every node runs the same stack (storage, rqlite voter, control plane,
-  coordinator) and serves the web UI on its own port 7361.
-- Every node runs `cloudflared` with the **same tunnel token**. Each connector
-  dials **outbound** to Cloudflare; Cloudflare spreads requests across the
-  connected connectors and stops using one that drops. That is the highly
-  available load balancer — no public IPs, no inbound ports, no Fly.io, no
-  Dockerfile.
-- The tunnel's ingress target is `http://127.0.0.1:7361`, which each connector
-  resolves to **its own node**. So each connector fronts its own node.
-- Tailscale remains for what it is good at: node-to-node data transfers and
-  rqlite Raft between nodes. It is not needed on phones or in browsers.
+- Servers run the control-plane API, coordinator and storage; they serve no
+  HTML. A client daemon serves the Vue UI and local file API on port 7360 and
+  holds the key/decryption path.
+- `cloudflared` runs on the client/gateway host and dials **outbound** to
+  Cloudflare; Access sits in front. This is a future/opt-in web gateway mode —
+  the current client listener is loopback-only and needs remote-auth hardening
+  before being exposed.
+- Tailscale remains for node-to-node data transfers and rqlite Raft between
+  nodes.
 
 Prerequisites:
 
@@ -72,12 +65,12 @@ In the Cloudflare dashboard:
 3. Copy the tunnel token (`eyJ…`). It is a secret; treat it like a password.
 4. Add a **Public Hostname**:
    - Subdomain/domain: `mesh.example.com` (or `app.mesh.example.com`)
-   - Service: `http://127.0.0.1:7361`
+   - Service: `http://127.0.0.1:7360` (client UI/gateway; do not target server 7361)
    Cloudflare creates the proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
 
-## 3. Run a connector on every node
+## 3. Run a connector on the client/gateway host
 
-Install `cloudflared` on each node and run it with the token:
+Install `cloudflared` on each client/gateway host and run it with the token:
 
 ```bash
 # Debian/Ubuntu
@@ -111,7 +104,7 @@ WantedBy=default.target
 ```
 
 Store the token in a `0600` file (`~/.config/atrium/cloudflare-token`); never
-commit it. The same token goes on every node that should serve the UI.
+commit it. The same token goes on every client/gateway host that should serve the UI.
 
 Check:
 
@@ -149,14 +142,12 @@ protected by Tailscale ACLs.
 
 - A phone with no Tailscale can open `https://mesh.example.com` and sign in through
   Access (OTP/Google) — that is the main reason to turn this on.
-- The tunnel fronts the **web UI**; a future native app should use API tokens
+- The tunnel fronts the **client web gateway**; a future native app should use API tokens
   (OIDC / Access service token) on a dedicated `api.mesh.example.com` hostname or on
   `/api/...` routes, not the admin UI session.
-- The browser key cookie (the unlocked data key) travels through Cloudflare's
-  TLS termination. Cloudflare already proxies the decrypted file downloads, so
-  this is not a new exposure class — but if "Cloudflare must never see the data
-  key" is a requirement, keep the key server-side in rqlite while unlocked and
-  use sticky routing instead.
+- The browser never receives the data key: the gateway client decrypts locally
+  and streams file bytes. Cloudflare terminates TLS and sees plaintext traffic
+  at the edge, same as any HTTPS reverse proxy.
 
 ## 6. What this costs in maintenance
 

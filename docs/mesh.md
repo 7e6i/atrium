@@ -13,7 +13,7 @@ There is one binary and one service per machine. Each node runs:
 - **rqlite** on `4001` / `4002` (HTTP / Raft) — the first node is a voting
   member; joined nodes run as non-voting replicas by default (administrators
   can promote/demote any node from the Admin page);
-- **control plane** on `7361` — web UI and management API;
+- **control plane** on `7361` — management API (no web UI);
 - **coordinator** on `7362` — node registry, placement, repair, leases;
 - an optional **in-process entrypoint** on `80` / `8080`.
 
@@ -33,20 +33,17 @@ HA). An unavailable majority blocks writes and strong reads.
 
 ## Web UI and management
 
-The web UI is the control plane on every node. There is no per-node "this
-device" mode, no `/api/local/*` loopback-only management group, and no
-auto-claim: a fresh node is not silently adopted by whoever reaches a local
-page. Node actions are mesh operations authorized by the shared user/session
-model.
+The web portal is served only by a **client** component (Tauri or
+`http://127.0.0.1:7360`). Server components expose only the JSON control-plane
+API; server control comes from the GUI (via a client) or the `atrium admin` CLI.
+Node actions are mesh operations authorized by the shared user/session model.
 
 ## Encryption key handling
 
-Signing in automatically unwraps the password-protected data key and sets an
-`HttpOnly` session cookie holding the key for the session, marked `Secure`
-when served over HTTPS and `SameSite=Strict`. This lets any node use the key
-per request. The cookie is cleared on logout. The key is stored at rest only
-wrapped under the account password; nodes receive it automatically on their
-heartbeat.
+Only clients hold data keys and perform crypto (see `docs/zero-trust.md`).
+Servers never create, wrap, store, deliver or use data keys; there is no session
+key cookie and no key-push channel. Clients can back up an opaque encrypted vault
+blob per user on the server.
 
 ## Entry point and networking
 
@@ -71,9 +68,8 @@ token** issued at registration. Node/agent API calls require the node token.
 
 Node lifecycle is driven through the node's desired config: **start / stop /
 restart node** commands are written as desired config, executed by the node's
-agent, and reported back with a result. Encryption keys are delivered
-automatically with the heartbeat when a node is missing the owner's current
-key. There is no local UI for this on the node itself.
+agent, and reported back with a result. There is no local UI on the server
+node and no key delivery to server nodes.
 
 ## Bootstrapping
 
@@ -84,7 +80,8 @@ key. There is no local UI for this on the node itself.
   ```
 
   The first account created through a client claims the server node and
-  becomes the mesh administrator.
+  becomes the mesh administrator. On a headless server use
+  `sudo /usr/local/bin/atrium admin bootstrap --username admin` instead.
 - Additional servers join an existing mesh from the **Add server** dialog on
   the Server tab, or with the same values on the CLI:
 

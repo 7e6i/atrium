@@ -1,6 +1,5 @@
 use crate::config::cache_dir;
 use crate::sync::{ClientCore, VolumeSyncStatus};
-use atrium_core::crypto::b64;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
@@ -478,14 +477,6 @@ async fn client_keys(State(state): State<Arc<ClientApiState>>) -> Json<Value> {
     }))
 }
 
-async fn client_node_key(State(state): State<Arc<ClientApiState>>) -> Json<Value> {
-    Json(json!({
-        "key_id": state.core.key_id,
-        "key": b64(&state.core.key),
-        "warning": "Treat this file like a password. It never leaves this client.",
-    }))
-}
-
 fn compat_owner_ok(state: &ClientApiState, owner: &str) -> ApiResult<()> {
     check_owner(state, owner)
 }
@@ -703,14 +694,14 @@ fn serve_static(path: &str) -> Response {
         rel
     };
     let override_dir = FsPath::new("");
-    if let Some(bytes) = atrium_server::assets::read_static(override_dir, rel) {
+    if let Some(bytes) = crate::assets::read_static(override_dir, rel) {
         return (
-            [(header::CONTENT_TYPE, atrium_server::assets::mime_for(rel))],
+            [(header::CONTENT_TYPE, crate::assets::mime_for(rel))],
             Body::from(bytes),
         )
             .into_response();
     }
-    if let Some(bytes) = atrium_server::assets::read_static(override_dir, "index.html") {
+    if let Some(bytes) = crate::assets::read_static(override_dir, "index.html") {
         return (
             [
                 (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -745,7 +736,6 @@ pub fn router(state: Arc<ClientApiState>) -> Router {
         .route("/api/client/components", get(client_components))
         .route("/api/client/configure", post(client_configure))
         .route("/api/keys", get(client_keys))
-        .route("/api/keys/node-key", get(client_node_key))
         .route("/api/repos", get(compat_repos))
         .route("/api/repos/:owner/tree", get(compat_tree))
         .route("/api/repos/:owner/tree/all", get(compat_tree_all))

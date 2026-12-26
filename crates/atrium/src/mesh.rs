@@ -159,7 +159,6 @@ async fn run_reset(rqlite_url: Option<String>, yes: bool, local: bool) -> Result
         "mesh_leases",
         "mesh_nodes",
         "node_latencies",
-        "user_keys",
     ] {
         db.execute(&format!("DELETE FROM {table}"), &[])
             .with_context(|| format!("clear {table}"))?;

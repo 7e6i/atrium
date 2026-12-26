@@ -138,8 +138,8 @@ onMounted(() => {
       <section class="card">
         <h2 class="card-title">Connections</h2>
         <p class="card-desc">
-          Saved Atrium installations. Switch between your local client or a remote mesh
-          server. Sessions and keys are scoped to each origin.
+          Saved Atrium clients or browser gateways. Switch between your local client and another
+          trusted device running the client UI. Sessions and keys are scoped to each origin.
         </p>
         <div v-if="connectionError" class="banner bad">{{ connectionError }}</div>
         <div class="user-list" style="margin-top: 8px">
@@ -172,11 +172,11 @@ onMounted(() => {
         <form class="form-grid" style="margin-top: 12px" @submit.prevent="addConnection">
           <div class="field">
             <label for="conn-name">Connection name</label>
-            <input id="conn-name" v-model="newConnection.name" type="text" placeholder="Family server" />
+            <input id="conn-name" v-model="newConnection.name" type="text" placeholder="Laptop client" />
           </div>
           <div class="field">
             <label for="conn-url">URL</label>
-            <input id="conn-url" v-model="newConnection.url" type="url" placeholder="http://server.tailnet.ts.net:7361" spellcheck="false" />
+            <input id="conn-url" v-model="newConnection.url" type="url" placeholder="http://laptop.tailnet.ts.net:7360" spellcheck="false" />
           </div>
           <div class="field span-2">
             <button class="btn btn-primary" type="submit">Add connection</button>
@@ -187,8 +187,8 @@ onMounted(() => {
       <section class="card">
         <h2 class="card-title">Encryption</h2>
         <p class="card-desc">
-          Your Atrium roots stay plaintext. Everything written to the pool is encrypted with a
-          data key that is managed automatically and protected by your account password.
+          Your Atrium roots stay plaintext. Everything written to the pool is encrypted with the
+          data key held only by your Atrium clients; servers only store ciphertext.
         </p>
         <div v-if="keyMsg" class="banner ok">{{ keyMsg }}</div>
         <div v-if="keyErr" class="banner bad">{{ keyErr }}</div>
@@ -199,8 +199,8 @@ onMounted(() => {
             {{
               keyStatus.has_key
                 ? keyStatus.unlocked
-                  ? 'managed automatically, unlocked for this session'
-                  : 'managed automatically, locked'
+                  ? 'held locally on this client, unlocked'
+                  : 'held locally on this client, locked'
                 : 'not set up yet'
             }}
             <span v-if="keyStatus.key_id" class="pill" style="margin-left: 8px">{{ keyStatus.key_id }}</span>
@@ -213,20 +213,16 @@ onMounted(() => {
         </div>
 
         <p v-if="keyStatus && keyStatus.has_key" class="hint" style="margin-top: 8px">
-          The data key is stored wrapped with your account password and saved to your own nodes
-          automatically when you sign in or change your password. There are no key files to copy
-          and no separate encryption passphrase to remember.
-        </p>
-        <p v-else-if="keyStatus" class="hint" style="margin-top: 8px">
-          Sign out and sign in again to create and unlock your encryption key automatically.
+          The data key stays on this client. Use <code>atrium client key backup</code> to store an
+          encrypted vault copy on the server so another device can restore it.
         </p>
       </section>
 
       <section class="card">
         <h2 class="card-title">Account</h2>
         <p class="card-desc">
-          Signed in as <strong>{{ props.user }}</strong>. Changing your password also re-encrypts
-          your data key and saves it to your devices automatically.
+          Signed in as <strong>{{ props.user }}</strong>. Changing your password updates your
+          account credentials; it never sends your client-held data key to the server.
         </p>
         <form class="form-grid" style="margin-top: 12px" @submit.prevent="changePassword">
           <div class="field">

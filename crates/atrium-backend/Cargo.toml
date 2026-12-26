@@ -20,6 +20,7 @@ rustic_core = "=0.14.0"
 rustic_backend = { version = "=0.8.0", default-features = false }
 
 [dev-dependencies]
+atrium-crypto = { path = "../atrium-crypto" }
 atrium-coord = { path = "../atrium-coord" }
 atrium-core = { path = "../atrium-core" }
 atrium-storage = { path = "../atrium-storage" }

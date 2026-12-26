@@ -277,7 +277,7 @@ onMounted(refresh)
           <div>
             <h2 class="card-title">Connections</h2>
             <p class="card-desc">
-              Switch between local production/development installs or remote meshes.
+              Switch between local production/development installs or remote clients.
             </p>
           </div>
         </div>
@@ -298,7 +298,7 @@ onMounted(refresh)
             </button>
           </div>
         </div>
-        <p class="hint" style="margin-top: 8px">Add or remove connections in Preferences.</p>
+        <p class="hint" style="margin-top: 8px">Add or remove client connections in Preferences.</p>
       </section>
     </div>
   </div>

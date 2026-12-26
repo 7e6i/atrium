@@ -1,19 +1,17 @@
-pub mod assets;
 pub mod auth;
 pub mod client;
 pub mod components;
 pub mod enrollment;
 pub use atrium_rqlite as db;
 pub mod nodes;
+pub mod downloads;
 pub mod edge;
 pub mod error;
 pub mod geocode;
 pub mod invites;
-pub mod keys;
 pub mod map;
 pub mod mesh;
 pub mod oidc;
-pub mod repos;
 pub mod resolver;
 pub mod state;
 pub mod storage;
@@ -27,10 +25,10 @@ use clap::Parser;
 use state::{env_trim, trim_slash, AppState};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Parser, Debug)]
-#[command(about = "Atrium control plane (web UI + management API)")]
+#[command(about = "Atrium control plane (management API; no web UI)")]
 struct Args {
     /// Listen address (defaults to ATRIUM_APP_HOST:ATRIUM_APP_PORT or 127.0.0.1:7361).
     #[arg(long)]
@@ -47,13 +45,6 @@ struct Args {
     /// rqlite HTTP endpoint (required; default http://127.0.0.1:4001).
     #[arg(long, env = "ATRIUM_RQLITE_URL")]
     rqlite_url: Option<String>,
-    /// Optional static frontend directory (defaults to embedded Vue build).
-    #[arg(long, env = "ATRIUM_STATIC_DIR")]
-    static_dir: Option<PathBuf>,
-    /// Zero-trust server mode (default true): never unwrap/store data keys or
-    /// decrypt files server-side. Set 0 for the legacy trusted-node mode.
-    #[arg(long, env = "ATRIUM_ZERO_TRUST")]
-    zero_trust: Option<String>,
 }
 
 fn resolve_bind(explicit: Option<SocketAddr>) -> SocketAddr {
@@ -116,18 +107,13 @@ fn build_state(args: Args) -> Result<Arc<AppState>> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()?;
-    let zero_trust = crate::state::parse_bool(args.zero_trust.as_deref(), true);
     Ok(Arc::new(AppState {
         db: Arc::new(db),
         client,
         app_dir: data_dir,
         coordinator_url: coordinator,
         control_url,
-        static_dir: args.static_dir.unwrap_or_default(),
         repo_root: resolve_repo_root(),
-        unlocked: Mutex::new(std::collections::HashMap::new()),
-        unlocked_users: Mutex::new(std::collections::HashMap::new()),
-        zero_trust,
     }))
 }
 
@@ -187,32 +173,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(mesh::mesh_get_handler).put(mesh::mesh_put_handler),
         )
         .route("/api/mesh/status", get(mesh::mesh_status_handler))
-        .route("/api/repos", get(repos::list_repos_handler))
-        .route(
-            "/api/repos/:owner/snapshots",
-            get(repos::repo_snapshots_handler),
-        )
-        .route("/api/repos/:owner/tree", get(repos::repo_tree_handler))
-        .route(
-            "/api/repos/:owner/tree/all",
-            get(repos::repo_tree_all_handler),
-        )
-        .route(
-            "/api/repos/:owner/tree/upload",
-            post(repos::repo_tree_upload_handler),
-        )
-        .route(
-            "/api/repos/:owner/tree/file",
-            get(repos::repo_tree_file_handler),
-        )
-        .route(
-            "/api/repos/:owner/snapshots/:snapshot/ls",
-            get(repos::repo_ls_handler),
-        )
-        .route(
-            "/api/repos/:owner/snapshots/:snapshot/file",
-            get(repos::repo_file_handler),
-        )
         .route(
             "/api/mesh/nodes",
             get(mesh::list_mesh_nodes_handler).post(mesh::register_mesh_node_handler),
@@ -237,7 +197,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(nodes::node_set_storage_volumes),
         )
         .route("/api/nodes/:node_id/status", post(nodes::node_status))
-        .route("/api/nodes/:node_id/manifest", post(nodes::node_manifest))
         .route("/api/nodes/:node_id/peers", get(map::node_peers))
         .route("/api/nodes/:node_id/latency", post(map::node_latency))
         .route("/api/nodes", get(nodes::list_nodes))
@@ -277,9 +236,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/components/:node_id/:component/command",
             post(components::queue_command_handler),
         )
-        .route("/api/keys", get(keys::status_handler))
-        .route("/api/keys/node-key", get(keys::node_key_handler))
-        .route("/api/auth/password", post(keys::change_password_handler))
+        .route("/api/auth/password", post(auth::change_password_handler))
         .route(
             "/api/storage/summary",
             get(storage::storage_summary_handler),
@@ -291,14 +248,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(storage::quota_node_handler),
         )
         .route("/api/notifications", get(storage::notifications_handler))
+        .route("/", get(downloads::root_status))
         .route(
             "/api/downloads/versions",
-            get(assets::download_versions_handler),
+            get(downloads::download_versions_handler),
         )
-        .route("/downloads/:name", get(assets::download_handler))
-        .route("/assets/:name", get(assets::serve_asset))
-        .fallback(assets::spa_fallback)
-        .layer(DefaultBodyLimit::max(repos::MAX_UPLOAD_BYTES))
+        .route("/downloads/:name", get(downloads::download_handler))
+        .fallback(downloads::api_not_found)
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
 }
 
@@ -315,21 +272,13 @@ pub fn state_from_env(data_dir: PathBuf, coordinator_url: String) -> Result<Arc<
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()?;
-    let zero_trust = crate::state::parse_bool(
-        std::env::var("ATRIUM_ZERO_TRUST").ok().as_deref(),
-        true,
-    );
     Ok(Arc::new(AppState {
         db: Arc::new(db),
         client,
         app_dir: data_dir,
         coordinator_url: trim_slash(&coordinator_url),
         control_url: trim_slash(&env_trim("CONTROL_URL", "")),
-        static_dir: PathBuf::new(),
         repo_root: resolve_repo_root(),
-        unlocked: Mutex::new(std::collections::HashMap::new()),
-        unlocked_users: Mutex::new(std::collections::HashMap::new()),
-        zero_trust,
     }))
 }
 

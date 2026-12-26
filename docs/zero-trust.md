@@ -13,14 +13,17 @@ devices with plaintext or keys.
 - **Server** (`atrium server`, or `atrium control` + `atrium coord` +
   `rqlited`): accounts, sessions, device/node registry, placement metadata,
   routing and repair. 1 server is the simple setup; 3 rqlite voters give HA.
-  It never unwraps, stores or delivers the data key and never decrypts files.
+  It never holds a data key, never decrypts files, and never serves the web
+  UI. Server control comes only from the GUI (through a client) or the CLI.
 - **Storage** (`atrium node`): dumb encrypted blob store (restic repository
   files). Holds ciphertext only. May run on the same machine as a server.
-- **Client** (`atrium client`): installed on people's devices. Holds the
-  per-user data key locally (mode-0600 key file; optionally wrapped in an
-  encrypted vault), builds/reads snapshots client-side, syncs personal
-  volumes, keeps an encrypted local tree cache, and serves the Vue UI and a
-  local file API on `127.0.0.1:7360` (which the Tauri desktop shell loads).
+- **Client** (`atrium client`): installed on people's devices. It is the only
+  component that ships the Vue web portal and the only one that performs
+  decryption. Holds the per-user data key locally (mode-0600 key file;
+  optionally wrapped in an encrypted vault), builds/reads snapshots
+  client-side, syncs personal volumes, keeps an encrypted local tree cache, and
+  serves the UI and local file API on `127.0.0.1:7360` (which the Tauri desktop
+  shell loads).
 
 ## Login and data flow
 
@@ -46,17 +49,18 @@ keeping the latest snapshot state, not by confidentiality).
 
 ## Implemented in this repository
 
-- **Control plane zero-trust mode** (`crates/atrium-control`):
-  - `ATRIUM_ZERO_TRUST` defaults to enabled for `atrium server` and
-    `atrium control`.
-  - In zero-trust mode setup/login/create-user/OIDC/password-change never
-    unwrap or create a data key, never set the `atrium_key` cookie and never
-    queue `node_key_push`.
-  - `/api/keys` reports `zero_trust: true`, `/api/keys/node-key` is 403, and
-    server-side repository browsing/upload endpoints return 403 (clients do
-    crypto).
+- **Control plane** (`crates/atrium-control`):
+  - Zero-trust is unconditional: there is no server-side key mode.
+  - Setup/login/create-user/OIDC/password-change never create, unwrap, store
+    or deliver data keys, and there is no `atrium_key` cookie or key push.
+  - There are no `/api/keys`, `/api/keys/node-key` or server-side repository
+    browse/upload endpoints. Server components have no `atrium-backend` or
+    crypto dependency and cannot decrypt files.
   - `GET/PUT /api/client/vault` stores an opaque client-encrypted key vault
     blob per user; `GET /api/client/config` returns routing hints.
+  - The server serves no HTML or embedded frontend bundle. `GET /` is a small
+    JSON service/status response; the Vue assets are embedded only in
+    `atrium-client`.
 - **Client** (`crates/atrium-client`, exposed as `atrium client ...`):
   - `init` writes `~/.config/atrium/client.json` and a 0600 key file;
     `--import-key PATH` imports an existing key file when needed.
@@ -75,9 +79,10 @@ keeping the latest snapshot state, not by confidentiality).
     results; other `/api/*` calls and static assets are proxied/served so the
     same Vue UI + Tauri shell work unchanged.
 - **Server role command:** `atrium server --config <node.json> ...` runs the
-  in-process control plane + coordinator (+ storage child) with
-  `ATRIUM_ZERO_TRUST=1` and `ATRIUM_SERVER_ROLE=1`; personal file sync is
-  skipped.
+  in-process control-plane API, coordinator and optional entrypoint. It has no
+  key handling, no personal sync and no web UI. Headless administration is via
+  `atrium admin bootstrap|invite|user|enrollment`; the legacy decrypting
+  `atrium run` mode is removed.
 - **Desktop shell:** `local-app/src-tauri` already points its webview at
   `http://127.0.0.1:7360`, so running `atrium client run` gives the native
   app the zero-trust client UI.
@@ -99,14 +104,19 @@ curl -X POST http://127.0.0.1:7362/api/storage/nodes -H 'Content-Type: applicati
 ```
 
 Alternatively `atrium server --config ~/.config/atrium/node.json run --listen 0.0.0.0:7361 --coord-listen 0.0.0.0:7362 --edge-bind 0.0.0.0:80`
-runs control + coordinator + storage in one process with zero-trust mode
-(requires rqlited, as before).
+runs the control-plane API + coordinator in one process (requires rqlited, as
+before). Server control is via the GUI (through a client) or `atrium admin` CLI.
 
 ```bash
-# First client device (on the machine that already has node-key.json)
+# Headless server-only first-run (no client):
+atrium admin bootstrap --username admin --mesh-name atrium
+atrium admin enrollment create      # token for adding another server
+```
+
+```bash
+# First client device (or import a legacy node-key.json if migrating)
 atrium client init --server http://mesh.example.com --owner test-user \
-  --device-id laptop --volume ~/Atrium \
-  --import-key ~/.config/atrium/node-key.json
+  --device-id laptop --volume ~/Atrium
 ATRIUM_VAULT_PASSPHRASE=... atrium client key backup   # prompts for server login password
 atrium client run        # local UI + sync on http://127.0.0.1:7360
 
@@ -195,7 +205,8 @@ in `~/.config/atrium/components.json`:
 
 ## Implementation status / next steps
 
-Already done: zero-trust control mode, opaque vault API, client crate with
+Already done: unconditional zero-trust server (no keys/crypto/UI), opaque vault
+API, client-only embedded web portal, CLI admin commands, client crate with
 client-side crypto/sync/API/UI, Tauri-compatible local server, component
 registry + Linux and Windows component installers (`install.sh`,
 `install.ps1`), `atrium storage` component daemon, component-aware Windows

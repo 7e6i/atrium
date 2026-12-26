@@ -47,15 +47,16 @@ references it is forgotten and pruned. That is the point of a backup.
 
 - Repository id = the owner's account name, sanitized.
 - Repository password is derived from the owner's **data key**
-  (`sha256("atrium-repo-password-v1" || data_key || owner)`), which devices get
-  from the exported device key file. There is no second secret to manage.
+  (`sha256("atrium-repo-password-v1" || data_key || owner)`), which stays on
+  clients (key file or encrypted vault backup). There is no second secret to
+  manage.
 - Rotation is a repository-key operation (`rustic` adds a new key), not a
   re-encryption of data.
 - Deduplication is per repository, so users never share storage or indexes.
 
 ## When snapshots are taken
 
-The device agent watches its Atrium roots. Every 15 seconds it compares a cheap
+The client component watches its Atrium roots. Every 15 seconds it compares a cheap
 fingerprint (path, size, mtime) of each root; when it changes, the root is
 snapshotted with `as_path = "/"`, so files from different devices line up under
 the same logical names.
@@ -93,10 +94,11 @@ fleet repository the prune holds the coordinator's per-repository lease
 
 ## History and restore
 
-The control plane opens the repository while the session is unlocked and
-exposes the browser at `/api/repos/:owner/snapshots…` (also `423 Locked` when
-locked). The UI lists snapshots, browses folders and downloads individual
-files. Restoring a whole folder into a new pool path is not exposed yet.
+The **client** opens the repository locally with its data key and serves the
+explorer at `http://127.0.0.1:7360/api/repos/:owner/snapshots…`. The UI lists
+snapshots, browses folders and downloads individual files; servers never hold
+the key or expose these endpoints. Restoring a whole folder into a new pool
+path is not exposed yet.
 
 Devices also restore on their own. After a successful snapshot the agent lists
 `latest` and pulls **missing** files into that root:
@@ -117,31 +119,31 @@ Devices also restore on their own. After a successful snapshot the agent lists
 `last_restore_ms`. A failed restore pass is reported as a warning and leaves the
 root's backup state `ok`; the next changed snapshot retries it.
 
-## Portal uploads
+## Client portal uploads
 
-The Atrium page can upload files straight into the logical tree without a node
-running. `POST /api/repos/:owner/tree/upload?path=<folder/file>` takes the raw
-file bytes (up to 16 MiB, matching the router body limit) and stores them
-encrypted in the owner's repository:
+The client's Atrium page can upload files straight into the logical tree
+without another client/node running. The client serves
+`POST /api/repos/:owner/tree/upload?path=<folder/file>` locally, takes the raw
+file bytes and encrypts them with its local data key before writing to the
+pool:
 
-- Requires an unlocked session (423 otherwise), and the same owner/admin access
-  rule as browsing. The repository password is derived from the session's data
-  key on the control plane; the browser only sends file bytes.
+- Requires the configured client key; the browser only sends file bytes and
+  never sees the key. Servers have no upload/decrypt endpoint at all.
 - Paths must be relative and plain: no absolute paths, drive prefixes,
   backslashes, `.`/`..`, empty segments, control characters or trailing slash.
-- The previous portal snapshot is restored into a temporary staging directory,
+- The previous client-upload snapshot is restored into a temporary staging directory,
   the new file is overlaid, and the result is backed up under snapshot host
   `atrium-portal` / label `portal` with `as_path = "/"`. Earlier portal-only
   files therefore stay in the tree.
-- Uploaded files appear immediately in `/api/repos/:owner/tree` (as `cloud`
-  entries) and are downloadable through `/api/repos/:owner/tree/file`.
+- Uploaded files appear immediately in the client's `/api/repos/:owner/tree`
+  and are downloadable through the client's `/api/repos/:owner/tree/file`.
 - Uploading to an existing file path **replaces** it: the new portal snapshot is
   newest, so the logical view and downloads serve the new bytes. A folder at
   the destination, or a file used as a parent folder, returns `409 Conflict`.
   Existing local copies on nodes are not overwritten — the existing
   restore-missing pass only fills in missing paths.
-- Portal uploads on the same repository handle are serialized so two concurrent
-  uploads cannot lose each other's files.
+- Client uploads on the same repository handle are serialized so two
+  concurrent uploads cannot lose each other's files.
 
 ## Escape hatch
 

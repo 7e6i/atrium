@@ -12,6 +12,7 @@ use pbkdf2::pbkdf2_hmac;
 use serde_json::{json, Value};
 use sha2::Sha256;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const COOKIE_NAME: &str = "atrium_session";
@@ -175,12 +176,6 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// The raw session cookie value for this request, used as the key for
-/// in-memory unlocked data keys.
-pub fn session_token_of(headers: &HeaderMap) -> Option<String> {
-    cookie_value(headers, COOKIE_NAME)
 }
 
 fn database_unavailable(err: impl std::fmt::Display) -> ApiError {
@@ -399,29 +394,11 @@ pub async fn auth_setup_handler(
     crate::nodes::claim_default_owner(&state, &username);
     let token = create_session(&state, &username);
     let user = get_user(&state, &username).ok_or_else(|| ApiError::internal("user missing"))?;
-    let mut response = json_response(
+    Ok(json_response(
         auth_payload(&state, &headers, &user),
         StatusCode::OK,
         Some(&session_cookie(&token)),
-    );
-    if !state.zero_trust {
-        let login_key = crate::keys::ensure_local_key(&state, &username, password)?;
-        crate::keys::remember_and_cookie(
-            &state,
-            &headers,
-            &token,
-            &username,
-            &login_key.key,
-            &mut response,
-        );
-        crate::keys::sync_key_to_owner_nodes(
-            &state,
-            &username,
-            &login_key.key_id,
-            &login_key.key,
-        );
-    }
-    Ok(response)
+    ))
 }
 
 pub async fn auth_login_handler(
@@ -453,58 +430,24 @@ pub async fn auth_login_handler(
         return Err(ApiError::unauthorized("Invalid username or password."));
     }
     let token = create_session(&state, &username);
-    let mut response = json_response(
+    Ok(json_response(
         auth_payload(&state, &headers, &user),
         StatusCode::OK,
         Some(&session_cookie(&token)),
-    );
-    if !state.zero_trust {
-        let login_key = crate::keys::ensure_local_key(&state, &username, password)?;
-        crate::keys::remember_and_cookie(
-            &state,
-            &headers,
-            &token,
-            &username,
-            &login_key.key,
-            &mut response,
-        );
-        crate::keys::sync_key_to_owner_nodes(
-            &state,
-            &username,
-            &login_key.key_id,
-            &login_key.key,
-        );
-    }
-    Ok(response)
+    ))
 }
 
 pub async fn auth_logout_handler(
-    State(state): State<std::sync::Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Ok(user) = require_user(&state, &headers) {
-        crate::repos::forget_owner(&state.coordinator_url, &user.username);
-        if let Ok(mut keys) = state.unlocked_users.lock() {
-            keys.remove(&user.username);
-        }
-    }
     if let Some(token) = cookie_value(&headers, COOKIE_NAME) {
-        if let Ok(mut keys) = state.unlocked.lock() {
-            keys.remove(&token);
-        }
         let _ = state
             .db
             .execute("DELETE FROM sessions WHERE token = ?1", &[json!(token)]);
     }
-    let mut response = json_response(json!({ "ok": true }), StatusCode::OK, Some(&clear_cookie()));
-    if let Ok(value) = axum::http::HeaderValue::from_str(&crate::keys::clear_key_cookie()) {
-        response
-            .headers_mut()
-            .append(axum::http::header::SET_COOKIE, value);
-    }
-    response
+    json_response(json!({ "ok": true }), StatusCode::OK, Some(&clear_cookie()))
 }
-
 pub fn redirect_uri(headers: &HeaderMap) -> String {
     let cfg = oidc_config();
     let explicit = cfg["redirect_uri"]
@@ -595,13 +538,57 @@ pub async fn delete_user_handler(
             "DELETE FROM sessions WHERE username = ?1",
             vec![json!(username)],
         ),
-        (
-            "DELETE FROM user_keys WHERE username = ?1",
-            vec![json!(username)],
-        ),
     ]);
-    if let Ok(mut keys) = state.unlocked_users.lock() {
-        keys.remove(&username);
-    }
     Ok(Json(json!({"ok": true})))
+}
+
+fn verify_local_password(user: &UserRec, password: &str) -> ApiResult<()> {
+    if user.provider != "local" {
+        return Err(ApiError::forbidden(
+            "Password changes are managed by the identity provider.",
+        ));
+    }
+    let salt = hex::decode(&user.salt).map_err(|e| ApiError::internal(e.to_string()))?;
+    let expected = hash_password(password, &salt, user.iterations);
+    if !constant_time_eq(expected.as_bytes(), user.hash.as_bytes()) {
+        return Err(ApiError::unauthorized("Current password is incorrect."));
+    }
+    Ok(())
+}
+
+/// Change the local account password. Server components never hold data keys,
+/// so this only updates the account credentials.
+pub async fn change_password_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let user = require_user(&state, &headers)?;
+    let current = body["current_password"].as_str().unwrap_or("");
+    let next = body["new_password"].as_str().unwrap_or("");
+    if next.chars().count() < 8 {
+        return Err(ApiError::new(
+            422,
+            "New password must be at least 8 characters.",
+        ));
+    }
+    verify_local_password(&user, current)?;
+    let new_salt = random_bytes(16);
+    let new_hash = hash_password(next, &new_salt, PBKDF2_ITERATIONS);
+    state
+        .db
+        .execute(
+            "UPDATE users SET salt = ?1, hash = ?2, iterations = ?3 WHERE username = ?4",
+            &[
+                json!(hex::encode(&new_salt)),
+                json!(new_hash),
+                json!(PBKDF2_ITERATIONS),
+                json!(user.username),
+            ],
+        )
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Password changed. Your client-held encryption key was not touched or sent to the server."
+    })))
 }

@@ -747,8 +747,6 @@ fn install_windows_service(host: &str) -> Result<()> {
                 "NODE_ID": host,
                 "ATRIUM_RQLITE_URL": "http://127.0.0.1:4001",
                 "ATRIUM_MESH_INPROCESS": "1",
-                "ATRIUM_ZERO_TRUST": "1",
-                "ATRIUM_SERVER_ROLE": "1",
                 "ATRIUM_REPLICATION": "2",
                 "ATRIUM_BOOTSTRAP_TOKEN": bootstrap_token
             }
@@ -978,8 +976,6 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
                 ("NODE_ID", host.to_string()),
                 ("ATRIUM_RQLITE_URL", "http://127.0.0.1:4001".to_string()),
                 ("ATRIUM_MESH_INPROCESS", "1".to_string()),
-                ("ATRIUM_ZERO_TRUST", "1".to_string()),
-                ("ATRIUM_SERVER_ROLE", "1".to_string()),
                 ("ATRIUM_REPLICATION", "2".to_string()),
                 ("ATRIUM_BOOTSTRAP_TOKEN", node_bootstrap_token(&config_dir.join("node.json"))),
             ];

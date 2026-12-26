@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and run the Rust control plane (web UI + management API) for local dev.
+# Build and run the Rust control-plane API (no web UI) for local dev.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

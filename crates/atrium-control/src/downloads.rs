@@ -1,7 +1,12 @@
+//! Optional binary download endpoints for installers/operators.
+//!
+//! The server does not serve any HTML portal or embedded frontend bundle; the
+//! Vue UI is embedded and served only by `atrium client`.
+
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, Method, StatusCode, Uri};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
@@ -10,65 +15,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use atrium_server::assets::{mime_for, read_static};
-
-fn static_bytes(state: &AppState, rel: &str) -> Option<Vec<u8>> {
-    read_static(&state.static_dir, rel)
-}
-
-pub async fn serve_asset(State(state): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
-    if name.contains("..") || name.contains('/') || name.contains('\\') {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let rel = format!("assets/{name}");
-    match static_bytes(&state, &rel) {
-        Some(bytes) => {
-            ([(header::CONTENT_TYPE, mime_for(&name))], Body::from(bytes)).into_response()
-        }
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-pub async fn spa_fallback(
-    State(state): State<Arc<AppState>>,
-    method: Method,
-    uri: Uri,
-) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    if path.starts_with("api/") || matches!(path, "install.sh" | "install.ps1" | "install.cmd") {
-        return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found"}))).into_response();
-    }
-    if method != Method::GET && method != Method::HEAD {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
-    }
-    if !path.is_empty()
-        && !path.starts_with("assets/")
-        && !path.contains("..")
-        && !path.contains('\\')
-    {
-        if let Some(bytes) = static_bytes(&state, path) {
-            return ([(header::CONTENT_TYPE, mime_for(path))], Body::from(bytes)).into_response();
-        }
-    }
-    match static_bytes(&state, "index.html") {
-        Some(bytes) => (
-            [
-                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                (
-                    header::CACHE_CONTROL,
-                    "no-store, no-cache, must-revalidate",
-                ),
-                (header::PRAGMA, "no-cache"),
-            ],
-            Body::from(bytes),
-        )
-            .into_response(),
-        None => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"message": "Frontend not built. Run `npm install && npm run build` inside local-app/web."})),
-        )
-            .into_response(),
-    }
+pub async fn root_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "service": "atrium-control",
+        "ok": true,
+        "ui": "Atrium's web UI is served by the client component, not by the server.",
+        "control_url": state.control_url,
+        "coordinator_url": state.coordinator_url,
+    }))
 }
 
 fn binary_path(state: &AppState, name: &str) -> Option<PathBuf> {
@@ -161,4 +115,12 @@ pub async fn download_versions_handler(State(state): State<Arc<AppState>>) -> Js
         downloads.insert(name.to_string(), info.unwrap_or(Value::Null));
     }
     Json(json!({"downloads": downloads}))
+}
+
+pub async fn api_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"detail": "Not found. The Atrium web UI is served by the client component."})),
+    )
+        .into_response()
 }

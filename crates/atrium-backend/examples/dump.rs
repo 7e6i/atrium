@@ -4,7 +4,7 @@
 //! Reads the node key from `~/.config/atrium/node-key.json`.
 
 use atrium_backend::{FleetConfig, Repo};
-use atrium_core::crypto;
+use atrium_crypto as crypto;
 
 fn main() -> anyhow::Result<()> {
     let owner = std::env::args().nth(1).unwrap_or_else(|| "test-user".to_string());

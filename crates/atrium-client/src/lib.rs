@@ -7,6 +7,7 @@
 //! ciphertext; they never receive the key or plaintext.
 
 pub mod api;
+pub mod assets;
 pub mod config;
 pub mod key;
 pub mod sync;

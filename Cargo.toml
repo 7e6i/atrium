@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/atrium-client",
     "crates/atrium-core",
+    "crates/atrium-crypto",
     "crates/atrium-storage",
     "crates/atrium-coord",
     "crates/atrium-node",
@@ -25,7 +26,6 @@ base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = "0.2"
 hex = "0.4"
-notify = "9"
 jsonwebtoken = "9"
 pbkdf2 = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "socks"] }

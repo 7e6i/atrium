@@ -1,15 +1,15 @@
-# Atrium web frontend + control plane
+# Atrium web frontend + client UI
 
-Atrium has one Rust binary (`atrium`) that provides every role, including the
-central web control plane:
+Atrium has one Rust binary (`atrium`) that provides every role. The Vue portal
+is embedded and served **only** by the client component:
 
-- **`atrium control`** — central control plane (Vue UI + management API):
+- **`atrium client`** — local/desktop client: holds the data key, performs
+  encryption/decryption and sync, and serves the Vue UI + local file API at
+  `http://127.0.0.1:7360`. This is the only component that ships the web portal.
+- **`atrium control`** — server control plane API (no HTML/UI, no keys/crypto):
   accounts/sessions/roles (local password or OIDC), devices and desired config,
   mesh config/join tokens, storage summary/eviction/repair, installers and
   binary downloads. State is stored in rqlite (`ATRIUM_RQLITE_URL`), the shared Raft-replicated SQLite store.
-- **Browse locally from `atrium`** — the `atrium run` agent also serves the same
-  UI and local node APIs at `http://localhost:7361`, caching/refreshing the web
-  bundle from the control plane when online.
 
 ## Stack
 
@@ -19,7 +19,8 @@ central web control plane:
   create-mesh/join-mesh setup, device management, storage pool, explorer, and
   status views.
 - **Assets:** Vite builds into `local-app/server/static/`; that directory is
-  embedded into `atrium` at compile time (`include_dir!`).
+  embedded into `atrium-client` at compile time (`include_dir!`). Server/node
+  crates do not embed or serve it.
 
 ## Run it
 
@@ -36,21 +37,22 @@ npm run typecheck
 npm test
 npm run build
 
-# Run the control plane locally
+# Run the control-plane API locally (no web UI)
 cd ../..
-./target/debug/atrium control --bind 127.0.0.1:7360 --data /tmp/atrium-control
+./target/debug/atrium control --bind 127.0.0.1:7361 --data /tmp/atrium-control
 # or: cd local-app && ./run.sh
 ```
 
-Open <http://127.0.0.1:7360>. On first launch you can create a new mesh (you
-become the administrator, with local password or OIDC) or see join instructions
-for an existing mesh. Override with:
+The server serves only its JSON API. Configure a client against
+`http://127.0.0.1:7361` and open the client UI at <http://127.0.0.1:7360>; on
+first launch the client onboarding can create the mesh/admin account. Override
+with:
 
 - `ATRIUM_APP_DIR` — local data/static/log directory
-- `ATRIUM_APP_HOST` / `ATRIUM_APP_PORT` — bind address (default `127.0.0.1:7360`)
+- `ATRIUM_APP_HOST` / `ATRIUM_APP_PORT` — server API bind address (default `127.0.0.1:7361`)
 - `ATRIUM_COORDINATOR_URL` / `ATRIUM_INTERNAL_COORDINATOR_URL` — coordinator URL
 - `ATRIUM_AUTH_MODE=local|hybrid|oidc`, `ATRIUM_OIDC_ISSUER`, `ATRIUM_OIDC_CLIENT_ID`
-- `ATRIUM_STATIC_DIR` — override embedded frontend with a directory (dev)
+- `ATRIUM_CLIENT_CONFIG` / `ATRIUM_CLIENT_KEY_FILE` / `ATRIUM_CLIENT_CACHE_DIR` — isolate a dev client
 
 ### Frontend development
 
@@ -90,7 +92,7 @@ On Linux the usual Tauri system libraries are required (`libwebkit2gtk-4.1-dev`,
 cd local-app/src-tauri
 tauri dev
 
-# Run against the local node service
+# Run against the local client service
 cargo run
 
 # Build installers/bundles

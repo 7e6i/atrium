@@ -98,38 +98,6 @@ pub fn open(key: &[u8; KEY_LEN], blob: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!("decryption failed (wrong key or corrupt data)"))
 }
 
-/// Hash of stored bytes. For encrypted chunks this is the ciphertext hash, so
-/// the content address never reveals plaintext and dedup stays per-user.
-pub fn content_hash(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
-}
-
-fn live_manifest_aad(owner: &str, node_id: &str) -> Vec<u8> {
-    format!("atrium-live-manifest-v1:{}:{}", owner.trim(), node_id.trim()).into_bytes()
-}
-
-/// Encrypt a node's live filesystem manifest with the owner's data key.
-pub fn seal_live_manifest(
-    key: &[u8; KEY_LEN],
-    owner: &str,
-    node_id: &str,
-    plaintext: &[u8],
-) -> Result<Vec<u8>> {
-    seal(key, plaintext, &live_manifest_aad(owner, node_id))
-}
-
-/// Decrypt a node's live filesystem manifest with the owner's data key.
-pub fn open_live_manifest(
-    key: &[u8; KEY_LEN],
-    owner: &str,
-    node_id: &str,
-    blob: &[u8],
-) -> Result<Vec<u8>> {
-    open(key, blob, &live_manifest_aad(owner, node_id))
-}
-
 pub fn to_key(bytes: &[u8]) -> Result<[u8; KEY_LEN]> {
     if bytes.len() != KEY_LEN {
         bail!("expected a {KEY_LEN}-byte key");
@@ -174,24 +142,5 @@ mod tests {
         assert_ne!(a, derive_kek("wrong horse", &salt, 1000));
     }
 
-    #[test]
-    fn live_manifest_is_bound_to_owner_and_node() {
-        let key = to_key(&random_bytes(KEY_LEN)).unwrap();
-        let blob = seal_live_manifest(&key, "alice", "laptop", b"manifest").unwrap();
-        assert_eq!(
-            open_live_manifest(&key, "alice", "laptop", &blob).unwrap(),
-            b"manifest"
-        );
-        assert!(open_live_manifest(&key, "alice", "server", &blob).is_err());
-        assert!(open_live_manifest(&key, "bob", "laptop", &blob).is_err());
-    }
 
-    #[test]
-    fn content_hash_is_ciphertext_scoped() {
-        let key = to_key(&random_bytes(KEY_LEN)).unwrap();
-        let first = seal(&key, b"same plaintext", b"a").unwrap();
-        let second = seal(&key, b"same plaintext", b"a").unwrap();
-        // Fresh nonce each time, so hashes differ; dedup is within one write path.
-        assert_ne!(content_hash(&first), content_hash(&second));
-    }
 }

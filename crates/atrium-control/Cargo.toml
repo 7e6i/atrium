@@ -8,12 +8,9 @@ anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
-atrium-backend = { path = "../atrium-backend" }
-atrium-core = { path = "../atrium-core" }
 atrium-rqlite = { path = "../atrium-rqlite" }
 atrium-server = { path = "../atrium-server" }
 hex.workspace = true
-include_dir = "0.7"
 jsonwebtoken.workspace = true
 pbkdf2.workspace = true
 reqwest.workspace = true
