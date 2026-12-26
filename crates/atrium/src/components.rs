@@ -1145,7 +1145,7 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
             );
         } else {
             println!(
-                "Admin setup: open http://127.0.0.1:{} to create the first account.",
+                "Server enabled. Install Atrium on a client, connect it to this server (for example http://<server-host>:{}), and complete first-run setup there to create the first administrator account and claim this server node.",
                 listen.rsplit(':').next().unwrap_or("7361")
             );
         }
