@@ -6,8 +6,7 @@ export type ConnectionProfile = {
 const STORAGE_KEY = 'atrium.connections.v1'
 
 export const DEFAULT_PROFILES: ConnectionProfile[] = [
-  { name: 'Local Production', url: 'http://127.0.0.1:7360' },
-  { name: 'Local Development', url: 'http://127.0.0.1:7460' },
+  { name: 'Local', url: 'http://127.0.0.1:7360' },
 ]
 
 export function normalizeUrl(raw: string): string | null {

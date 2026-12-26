@@ -127,9 +127,9 @@ three nodes.
   the Cargo package version.
 - Never copy `target/release/atrium` over an installed release at
   `/usr/local/bin/atrium`. Iterate in the repo, push, and let the release workflow
-  publish. Installed nodes auto-upgrade from stable releases in the background;
-  `sudo atrium upgrade` is the immediate manual path. That keeps the installed
-  binary on a CalVer and the navbar release chip meaningful.
+  publish. `sudo atrium upgrade` installs the current stable release, or
+  `sudo atrium upgrade --enable-dev` follows `dev-latest`. That keeps the
+  installed binary on a CalVer and the navbar release chip meaningful.
 - Calendar versioning is `YYYY.MM.DD.NNN` in **UTC**: the date rolls at 00:00 UTC
   and `N` counts builds within that UTC day, so it resets to 1 on the first
   build of a new day. The workflow derives `N` from the previous release's

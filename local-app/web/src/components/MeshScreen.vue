@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
+import { preferredChannel } from '../releaseChannel'
 import { formatBytes } from '../format'
 import { normalizeMapPostalCode, normalizePostalCode } from '../postal'
 import { describeMapSource, validateMapPosition } from '../mapPosition'
@@ -356,40 +357,6 @@ function relativeAgo(epochSecs: number): string {
   return `${Math.round(delta / 3600)}h ago`
 }
 
-function autoUpgradeLabel(node: any): string {
-  const info = node.status?.auto_upgrade
-  if (!info || typeof info !== 'object') return 'status not reported yet'
-  if (info.enabled === false) {
-    return info.reason ? `disabled (${info.reason})` : 'disabled'
-  }
-  if (info.state === 'skipped') return info.reason || 'skipped for this build'
-  const latest = info.latest ? `latest v${info.latest}` : ''
-  const next = info.next_check_at ? `next check ${relativeFromNow(info.next_check_at)}` : ''
-  if (info.state === 'checking') {
-    return `checking GitHub for a newer release${latest ? ` · ${latest}` : ''}…`
-  }
-  if (info.state === 'updating') {
-    return `updating to ${latest || 'latest'}…`
-  }
-  if (info.state === 'cooldown') {
-    const reason = info.reason || 'previous upgrade failed'
-    return `${reason}${next ? ` · ${next}` : ''}${latest ? ` · ${latest}` : ''}`
-  }
-  if (info.state === 'update_failed') {
-    const err = info.error || 'download failed'
-    return `update failed: ${err}${next ? ` · retry ${next}` : ''}`
-  }
-  if (info.state === 'check_error') {
-    const err = info.error || 'GitHub unreachable'
-    return `check failed: ${err}${next ? ` · retry ${next}` : ''}`
-  }
-  const parts = ['on']
-  if (latest) parts.push(latest)
-  if (info.last_check_at) parts.push(`last checked ${relativeAgo(info.last_check_at)}`)
-  if (next) parts.push(next)
-  return parts.join(' · ')
-}
-
 function upgradeStatus(node: any): { text: string; tone: 'ok' | 'warn' | 'bad' } | null {
   const desired = node.desired?.upgrade
   const status = node.status?.upgrade
@@ -568,7 +535,7 @@ function persistMeshCache() {
 
 async function loadUpdates() {
   try {
-    latestRelease.value = await api.versionCheck()
+    latestRelease.value = await api.versionCheck(preferredChannel())
   } catch {
     // GitHub may be unreachable; keep the last known release
   }
@@ -631,7 +598,7 @@ async function upgradeOne(node: any) {
   upgradeBusy.value = node.id
   upgradeNotice.value = ''
   try {
-    await api.upgradeNode(node.id, 'stable')
+    await api.upgradeNode(node.id, preferredChannel())
     upgradeNotice.value = `Upgrade requested for ${node.name || node.id}. The node restarts when the download finishes.`
     await refresh()
   } catch (err: any) {
@@ -647,7 +614,7 @@ async function upgradeOutdated() {
   upgradeBusy.value = 'all'
   upgradeNotice.value = ''
   try {
-    const result = await api.upgradeNodes('stable', ids)
+    const result = await api.upgradeNodes(preferredChannel(), ids)
     upgradeNotice.value = `Upgrade requested for ${(result.requested || []).length} node(s).`
     await refresh()
   } catch (err: any) {
@@ -1413,7 +1380,6 @@ onUnmounted(() => {
                 </span>
               </div>
               <div class="progress-meta mesh-node-notice">
-                <span>Auto-upgrade: {{ autoUpgradeLabel(node) }}</span>
               </div>
 
               <div class="mesh-volumes">

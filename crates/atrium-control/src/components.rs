@@ -12,15 +12,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 const HEARTBEAT_ONLINE_SECONDS: f64 = 75.0;
-const COMPONENT_NAMES: [&str; 7] = [
-    "client",
-    "storage",
-    "server",
-    "gui",
-    "client-dev",
-    "storage-dev",
-    "server-dev",
-];
+const COMPONENT_NAMES: [&str; 4] = ["client", "storage", "server", "gui"];
 
 /// Upsert a heartbeat and return any pending admin command for this component.
 pub async fn heartbeat_handler(

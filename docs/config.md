@@ -15,19 +15,18 @@ installer and where to change them later.
 | `~/.config/atrium/client-key.json` | Client-held data key (mode 0600). Back it up with `atrium client key backup`. |
 | `~/.config/atrium/storage.json` | Storage node id, bind address, coordinator/control URLs, volume paths and storage capacities. |
 | `~/.config/atrium/node.json` | Server node settings (id, owner, location, storage paths, edge/upgrade settings). |
-| `~/.config/atrium/*-dev.json` | Independent configuration for `client-dev`, `storage-dev`, `server-dev`. |
+| `~/.config/atrium/preferences.json` | Installation preferences, including the release channel (`stable` or `dev`). |
 | `~/.local/share/atrium/rqlite` | Production metadata database. |
-| `~/.local/share/atrium/rqlite-dev` | Development metadata database. |
-| `~/Atrium`, `~/Atrium-dev` | Default client sync folders (production / dev). |
-| `~/atrium-data`, `~/atrium-data-dev` | Default storage volume directories (production / dev). |
+| `~/Atrium` | Default client sync folder. |
+| `~/atrium-data` | Default storage volume directory. |
 | `/etc/systemd/system/atrium-*.service` | Linux system service units (installed via sudo, run as the invoking user). |
 
 ### Windows
 
 Configs live under `%ProgramData%\atrium\` with the same names
-(`components.json`, `client.json`, `storage.json`, `node.json`, dev variants),
-and `service.json` describes the components supervised by the `AtriumNode`
-Windows service.
+(`components.json`, `client.json`, `storage.json`, `node.json`,
+`preferences.json`), and `service.json` describes the components supervised by
+the `AtriumNode` Windows service.
 
 ## Setup defaults
 
@@ -40,22 +39,22 @@ change them.
 |---|---|
 | Owner | Client owner is bound during first-run onboarding; server installs start unowned (`default`) and are claimed by the first administrator |
 | Location | `default` (an arbitrary failure-domain label such as `home`) |
-| Client sync folder | `~/Atrium` (dev: `~/Atrium-dev`) |
-| Storage volume | `~/atrium-data` (dev: `~/atrium-data-dev`) |
-| Storage capacity | `100` GiB (dev: `10` GiB) |
+| Client sync folder | `~/Atrium` |
+| Storage volume | `~/atrium-data` |
+| Storage capacity | `100` GiB |
 | Mesh/control URL | local `http://127.0.0.1:7361` unless `--mesh-url` is given |
 | GUI | installed when Client is selected; otherwise optional |
 
 ### Ports
 
-| Service | Production | Development |
-|---|---|---|
-| Client local UI / API | `7360` | `7460` |
-| Control plane / web UI | `7361` | `7461` |
-| Storage coordinator | `7362` | `7462` |
-| Storage | `7363` | `7463` |
-| rqlite HTTP / Raft | `4001` / `4002` | `4401` / `4402` |
-| Optional edge entrypoint | `80` / `8080` | `8080` local |
+| Service | Port |
+|---|---|
+| Client local UI / API | `7360` |
+| Control plane / web UI | `7361` |
+| Storage coordinator | `7362` |
+| Storage | `7363` |
+| rqlite HTTP / Raft | `4001` / `4002` |
+| Optional edge entrypoint | `80` |
 
 ### Interactive defaults
 
@@ -63,11 +62,11 @@ On a fresh interactive install, the installer first asks for a starting-point
 preset (Server, Client, or Custom) that changes the defaults of the component
 questions while still letting you override each one:
 
-| Preset | Client | Storage | Server | GUI | Dev |
-|---|---:|---:|---:|---:|---:|
-| Server | No | Yes | Yes | No | No |
-| Client | Yes | No | No | Yes | No |
-| Custom | Yes | Yes | No | follows Client | No |
+| Preset | Client | Storage | Server | GUI |
+|---|---:|---:|---:|---:|
+| Server | No | Yes | Yes | No |
+| Client | Yes | No | No | Yes |
+| Custom | Yes | Yes | No | follows Client |
 
 The same presets are available non-interactively with
 `sudo atrium setup --preset server|client|custom --yes`; `--components`

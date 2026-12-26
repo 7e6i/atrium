@@ -127,18 +127,7 @@ in `~/.config/atrium/components.json`:
 | client | on | 7360 | `atrium-client.service` (`atrium client run`) | `~/.config/atrium/client.json` + key |
 | storage | on | 7363 | `atrium-storage.service` (`atrium storage run`) | `~/.config/atrium/storage.json` |
 | server | off (explicit) | 7361/7362, rqlite 4001/4002 | `atrium-rqlited.service` + `atrium-server.service` | `~/.config/atrium/node.json` |
-| client-dev | off | 7460 | `atrium-client-dev.service` | `~/.config/atrium/client-dev.json` + dev key |
-| storage-dev | off | 7463 | `atrium-storage-dev.service` | `~/.config/atrium/storage-dev.json` |
-| server-dev | off | 7461/7462, rqlite 4401/4402 | `atrium-rqlited-dev.service` + `atrium-server-dev.service` | `~/.config/atrium/node-dev.json` |
 | gui | installer default with client | n/a | application launcher (no service) | `~/.local/bin/atrium-gui`, `.desktop` entry |
-
-Development components use the same binary and installer but isolated ports
-(+100), config/key files, rqlite data (`rqlite-dev`), defaults
-(`~/Atrium-dev`, `~/atrium-data-dev`, edge `127.0.0.1:8080`) and systemd/launchd
-units. Enable them interactively at install (`--dev` / ATRIUM_COMPONENTS
-including `*-dev`), or later with e.g.
-`atrium components enable client-dev --server http://127.0.0.1:7461`.
-They can run alongside the production components on the same machine.
 
 - The Linux installer prompts for component selection on fresh interactive
   installs; non-interactive defaults are `client,storage`, with
@@ -162,7 +151,7 @@ They can run alongside the production components on the same machine.
   LaunchDaemons in `/Library/LaunchDaemons/net.atrium.*.plist` running as the
   invoking user at boot (server needs `rqlited` on PATH). Tauri macOS app build
   via `scripts/build-macos.sh`.
-- Windows (`install.ps1`): prompts for Client/Storage/Server and optional dev
+- Windows (`install.ps1`): prompts for Client/Storage/Server
   components (defaults on/on/off, or `ATRIUM_COMPONENTS` / `-Components`), writes component configs
   under `%ProgramData%\atrium\` using `atrium components enable ...`, and
   generates `service.json` child specs tagged by component. The `AtriumNode`
@@ -180,15 +169,14 @@ They can run alongside the production components on the same machine.
   the component's next heartbeat. Non-admin users only see their own (or
   unowned) components.
 
-## Release channels and the dev binary
+## Release channels
 
 - `main` is the only development line and every push publishes a tagged
   **dev** release (`vYYYY.MM.DD.NNN`) plus the rolling `dev-latest` release;
   both are marked non-Latest (not stable) so production does not pick them up.
   Releases contain generic artifacts with no channel suffix:
   `atrium-linux-x86_64`, `atrium.exe`, `atrium-gui-linux-x86_64`,
-  `atrium-gui-windows-x86_64.exe`, and `atrium-android.apk`; the release
-  channel determines whether an installer treats them as dev or stable.
+  `atrium-gui-windows-x86_64.exe`, and `atrium-android.apk`.
   macOS code (binary, launchd setup, Tauri app) is kept and can be built
   locally with `scripts/build-macos.sh`; the Release workflow does not publish
   macOS artifacts.
@@ -196,20 +184,14 @@ They can run alongside the production components on the same machine.
   tag. It simply marks that existing tag as Latest — GitHub's
   `releases/latest/download/...` now serves those exact bytes; nothing is
   copied or rebuilt. Production never receives an unpromoted main build.
-- Two binaries share the same source:
-  - `/usr/local/bin/atrium` — stable channel (GitHub `releases/latest`), used by
-    production components (`client`, `storage`, `server`).
-  - `/usr/local/bin/atrium-dev` — dev channel (`dev-latest` dev release), used by
-    `client-dev`, `storage-dev`, `server-dev` components.
-- `atrium components enable *-dev ...` resolves/records `atrium-dev` in the
-  dev service units (set `ATRIUM_DEV_BIN` or run `atrium-dev components ...`
-  explicitly); production components always use `atrium`.
-- `sudo atrium upgrade` updates stable `atrium`; run `sudo atrium-dev upgrade`
-  (or `sudo atrium upgrade --channel dev` from the dev binary) to update dev
-  only. The dev channel refuses to overwrite the production binary.
-- Installers download `atrium-dev` from `dev-latest` when dev components are
-  selected (`ATRIUM_DEV_BINARY` / `ATRIUM_DEV_BINARY_URL` overrides; local
-  source builds copy the built binary beside `atrium`).
+- There is one installed `/usr/local/bin/atrium` and one component set. The
+  release channel is an installation preference, stored in
+  `~/.config/atrium/preferences.json`:
+  - `sudo atrium upgrade --enable-dev` opts into pre-releases (`dev-latest`);
+    `sudo atrium upgrade --disable-dev` returns to stable.
+  - Plain `sudo atrium upgrade` follows the stored preference.
+  - The GUI **Preferences → Pre-release updates** checkbox makes version checks
+    and the in-app Upgrade button use `dev-latest` for that browser.
 
 ## Implementation status / next steps
 

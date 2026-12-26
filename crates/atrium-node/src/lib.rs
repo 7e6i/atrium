@@ -430,9 +430,6 @@ struct AgentFile {
     /// Last remote upgrade request handled (its `requested_at`).
     #[serde(default)]
     last_upgrade_at: u64,
-    /// Last failed upgrade attempt, so downloads are retried at most hourly.
-    #[serde(default)]
-    last_upgrade_failed_at: u64,
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -802,8 +799,6 @@ struct Runtime {
     edge_running: bool,
     edge_bind: String,
     edge_error: Option<String>,
-    /// Last known auto-upgrade scheduler state, reported in node status.
-    auto_upgrade: Value,
     /// Latest upgrade progress/result, kept across heartbeats so failures and
     /// restart phases remain visible in the portal.
     last_upgrade: Option<Value>,
@@ -845,7 +840,6 @@ struct Snapshot {
     edge_running: bool,
     edge_bind: String,
     edge_error: Option<String>,
-    auto_upgrade: Value,
     last_upgrade: Option<Value>,
 }
 
@@ -969,7 +963,6 @@ async fn snapshot_reap(state: &AppState) -> Snapshot {
         edge_running: rt.edge_running,
         edge_bind: rt.edge_bind.clone(),
         edge_error: rt.edge_error.clone(),
-        auto_upgrade: rt.auto_upgrade.clone(),
         last_upgrade: rt.last_upgrade.clone(),
     }
 }
@@ -1008,7 +1001,6 @@ async fn post_status(
                 "channel": atrium_server::version::BUILD_CHANNEL,
             },
             "upgrade": upgrade,
-            "auto_upgrade": snap.auto_upgrade,
             "command_result": snap.command_result,
             "node_key_id": snap.node_key_id,
             "key_result": snap.key_result,
@@ -2237,10 +2229,12 @@ async fn perform_upgrade(state: &AppState, request: UpgradeRequest) {
         )
         .await;
     }
-    let info = atrium_server::version::check_update(
+    let channel = atrium_server::version::normalize_channel(&request.channel);
+    let info = atrium_server::version::check_update_channel(
         &state.client,
         atrium_server::version::DEFAULT_REPO,
         atrium_server::version::VERSION,
+        channel,
     )
     .await;
     let target = info["latest"].as_str().unwrap_or("").to_string();
@@ -2249,7 +2243,11 @@ async fn perform_upgrade(state: &AppState, request: UpgradeRequest) {
     {
         Err("already on the newest build for this channel; not downgrading".to_string())
     } else {
-        atrium_server::version::replace_current_binary(atrium_server::version::DEFAULT_REPO).await
+        atrium_server::version::replace_current_binary_channel(
+            atrium_server::version::DEFAULT_REPO,
+            channel,
+        )
+        .await
     };
     let snap = snapshot_reap(state).await;
     let payload = match &result {
@@ -2297,7 +2295,6 @@ async fn perform_upgrade(state: &AppState, request: UpgradeRequest) {
                 stop_child(&mut rt.child).await;
                 rt.active = None;
                 rt.node_registered = false;
-                rt.file.last_upgrade_failed_at = 0;
                 let _ = save_file(&rt.path, &rt.file);
             }
             println!("upgraded {}; restarting", path.display());
@@ -2307,7 +2304,6 @@ async fn perform_upgrade(state: &AppState, request: UpgradeRequest) {
             eprintln!("upgrade failed: {err}");
             let mut rt = state.runtime.lock().await;
             rt.last_error = Some(format!("upgrade failed: {err}"));
-            rt.file.last_upgrade_failed_at = atrium_core::now_ms();
             let _ = save_file(&rt.path, &rt.file);
             UPGRADE_IN_PROGRESS.store(false, Ordering::SeqCst);
         }
@@ -2885,151 +2881,6 @@ async fn latency_loop(state: AppState) {
     }
 }
 
-/// Check for a newer stable release and apply it without waiting for an
-/// administrator to click Upgrade. Nodes stagger their checks so a release
-/// does not restart the whole mesh at exactly the same moment.
-async fn auto_upgrade_loop(state: AppState) {
-    if !auto_upgrade_enabled() {
-        state.runtime.lock().await.auto_upgrade = json!({
-            "enabled": false,
-            "state": "disabled",
-            "reason": "ATRIUM_AUTO_UPGRADE=0",
-        });
-        return;
-    }
-    // Local/dev builds must never chase a release they are not part of.
-    if !atrium_server::version::VERSION
-        .chars()
-        .next()
-        .map(|c| c.is_ascii_digit())
-        .unwrap_or(false)
-    {
-        state.runtime.lock().await.auto_upgrade = json!({
-            "enabled": true,
-            "state": "skipped",
-            "reason": "local/dev build",
-        });
-        return;
-    }
-    if !atrium_server::version::current_binary_writable() {
-        state.runtime.lock().await.auto_upgrade = json!({
-            "enabled": false,
-            "state": "manual",
-            "reason": "system binary requires sudo atrium upgrade",
-        });
-        return;
-    }
-    let node_id = state.runtime.lock().await.file.id.clone();
-    let interval = 10 * 60 + (stable_hash(&node_id) % 120) as u64;
-    let initial = 60 + (stable_hash(&node_id) % 240) as u64;
-    let now_secs = || atrium_core::now_ms() as f64 / 1000.0;
-    {
-        let mut rt = state.runtime.lock().await;
-        rt.auto_upgrade = json!({
-            "enabled": true,
-            "state": "waiting",
-            "interval_secs": interval,
-            "last_check_at": 0.0,
-            "next_check_at": now_secs() + initial as f64,
-        });
-    }
-    tokio::time::sleep(Duration::from_secs(initial)).await;
-    loop {
-        {
-            let rt = state.runtime.lock().await;
-            let last = rt.file.last_upgrade_failed_at;
-            let now = atrium_core::now_ms();
-            // Do not retry a failed download every few minutes. Successful
-            // upgrades restart with a newer version and should pick up the
-            // next release on the normal cadence.
-            if last != 0 && now.saturating_sub(last) < 60 * 60 * 1000 {
-                drop(rt);
-                let mut rt = state.runtime.lock().await;
-                let mut status = rt.auto_upgrade.clone();
-                if let Some(obj) = status.as_object_mut() {
-                    obj.insert("state".into(), json!("cooldown"));
-                    obj.insert("next_check_at".into(), json!(now_secs() + interval as f64));
-                    obj.insert("reason".into(), json!("previous upgrade failed; retrying later"));
-                }
-                rt.auto_upgrade = status;
-                drop(rt);
-                tokio::time::sleep(Duration::from_secs(interval)).await;
-                continue;
-            }
-        }
-        let check_started = now_secs();
-        {
-            let mut rt = state.runtime.lock().await;
-            let mut status = rt.auto_upgrade.clone();
-            if let Some(obj) = status.as_object_mut() {
-                obj.insert("state".into(), json!("checking"));
-                obj.insert("last_check_at".into(), json!(check_started));
-            }
-            rt.auto_upgrade = status;
-        }
-        let info = atrium_server::version::check_update(
-            &state.client,
-            atrium_server::version::DEFAULT_REPO,
-            atrium_server::version::VERSION,
-        )
-        .await;
-        let checked = info["checked"].as_bool() == Some(true);
-        let latest = info["latest"].as_str().unwrap_or("").to_string();
-        let update_available = checked && info["update_available"].as_bool() == Some(true);
-        let error = info["error"].as_str().unwrap_or("").to_string();
-        let next_check_at = now_secs() + interval as f64;
-        {
-            let mut rt = state.runtime.lock().await;
-            rt.auto_upgrade = json!({
-                "enabled": true,
-                "state": if !checked { "check_error" } else if update_available { "updating" } else { "idle" },
-                "interval_secs": interval,
-                "last_check_at": check_started,
-                "next_check_at": next_check_at,
-                "latest": if latest.is_empty() { Value::Null } else { json!(latest) },
-                "update_available": update_available,
-                "error": if error.is_empty() { Value::Null } else { json!(error) },
-            });
-        }
-        if update_available {
-            println!("auto-upgrade: {latest} is available; updating");
-            perform_upgrade(
-                &state,
-                UpgradeRequest {
-                    channel: "stable".into(),
-                    requested_at: atrium_core::now_ms(),
-                    from: atrium_server::version::VERSION.to_string(),
-                },
-            )
-            .await;
-            // If perform_upgrade returned, it failed or was skipped.
-            let mut rt = state.runtime.lock().await;
-            let failure = rt.last_error.clone();
-            rt.auto_upgrade = json!({
-                "enabled": true,
-                "state": if failure.is_some() { "update_failed" } else { "idle" },
-                "interval_secs": interval,
-                "last_check_at": check_started,
-                "next_check_at": now_secs() + interval as f64,
-                "latest": if latest.is_empty() { Value::Null } else { json!(latest) },
-                "update_available": true,
-                "error": failure,
-            });
-        }
-        tokio::time::sleep(Duration::from_secs(interval)).await;
-    }
-}
-
-fn auto_upgrade_enabled() -> bool {
-    match std::env::var("ATRIUM_AUTO_UPGRADE") {
-        Ok(value) => !matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        ),
-        Err(_) => true,
-    }
-}
-
 fn stable_hash(value: &str) -> u32 {
     let mut hash = 2_166_136_261u32;
     for byte in value.as_bytes() {
@@ -3104,7 +2955,6 @@ async fn run_agent(
             edge_running: false,
             edge_bind: initial_edge_bind,
             edge_error: None,
-            auto_upgrade: json!({"enabled": auto_upgrade_enabled()}),
             last_upgrade: None,
         })),
         client: client.clone(),
@@ -3139,7 +2989,6 @@ async fn run_agent(
     }
     tokio::spawn(edge_resolver_loop(state.clone()));
     tokio::spawn(latency_loop(state.clone()));
-    tokio::spawn(auto_upgrade_loop(state.clone()));
 
     if let Some(coordinator) = coordinator_url {
         let rqlite_url = std::env::var("ATRIUM_RQLITE_URL")

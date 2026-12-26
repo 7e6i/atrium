@@ -73,18 +73,16 @@ sudo atrium components enable server --bootstrap
 sudo atrium components disable client
 ```
 
-Optional dev/test copies — `client-dev`, `storage-dev`, `server-dev` — run alongside production using ports 7460-7463 (rqlite 4401/4402), separate config/key files and defaults (`~/Atrium-dev`, `~/atrium-data-dev`). Enable them in the `atrium setup` prompt or later with `sudo atrium components enable client-dev ...`.
-
 See [`docs/components.md`](docs/components.md) for what each component does and recommended machine layouts, and [`docs/config.md`](docs/config.md) for config file locations, defaults, ports, and capacity/usage terminology.
 
-Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
+Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved local/remote connections in **Preferences → Connections**.
 
 macOS uses the same `install.sh` as Linux; it installs the macOS universal
 binary into `/usr/local/bin` and runs `sudo /usr/local/bin/atrium setup` for
 LaunchDaemons. Windows uses `install.ps1` and prompts UAC for `atrium.exe
 setup`.
 
-Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
+Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding. There is one installed `atrium` binary and one component set. `atrium upgrade --enable-dev` (or the **Pre-release updates** preference in the GUI) makes upgrades follow `dev-latest`; `atrium upgrade --disable-dev` returns to stable. See `docs/zero-trust.md`.
 
 
 Non-interactive setup accepts `sudo atrium setup --preset server|client|custom`
@@ -120,7 +118,7 @@ sudo /usr/local/bin/atrium setup --yes --preset server \
 ```bash
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | ATRIUM_UPGRADE=1 sh
 sudo atrium components restart
-sudo atrium upgrade       # or, from an installed binary; --channel dev for dev builds
+sudo atrium upgrade       # --enable-dev / --disable-dev to switch release channel
 atrium --version          # CalVer, e.g. 2026.12.23.57
 
 # Delete all rqlite mesh metadata so first-run setup can be tested again:
@@ -163,9 +161,9 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 - **`atrium edge`** — the optional entrypoint: a routing-only load balancer in
   front of the control plane and coordinator, in-process on each node. It
   health-checks backends discovered from rqlite.
-- **`atrium upgrade`** — replace this binary with the latest GitHub release.
-  Installed nodes also check for stable releases in the background and update
-  themselves automatically (set `ATRIUM_AUTO_UPGRADE=0` to disable).
+- **`atrium upgrade`** — replace this binary with the release for the configured
+  channel. `--enable-dev` / `--disable-dev` toggle pre-release (`dev-latest`)
+  updates; the GUI has a matching **Notify me of pre-releases** preference.
 
 The Vue + TypeScript frontend in `local-app/web/` builds to
 `local-app/server/static` and is embedded in `atrium` at compile time.
@@ -220,11 +218,8 @@ Ports: `7361` control plane/web UI, `7362` coordinator, `7363` storage,
   backups with a clear message. Use capacity/usage terminology, not "quota".
 - **Repair** is manual for now: `POST /api/repos/<owner>/repair` on the
   coordinator (retention/repair scheduling is next).
-- **Updates**: nodes check for newer stable releases in the background and
-  upgrade themselves within about ten minutes (staggered to avoid restarting
-  the whole mesh together). The Nodes tab shows versions and offers an
-  immediate manual Upgrade; `ATRIUM_AUTO_UPGRADE=0` disables automatic
-  updates.
+- **Updates**: upgrades are manual. The Nodes tab shows each node's version,
+  flags outdated builds, and offers per-node and bulk Upgrade actions.
 
 ## Development
 

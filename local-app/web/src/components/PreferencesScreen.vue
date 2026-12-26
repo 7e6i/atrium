@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import { theme, setTheme } from '../theme'
+import { preReleaseUpdates, setPreReleaseUpdates } from '../releaseChannel'
 import {
   loadProfiles,
   saveProfiles,
@@ -117,11 +118,28 @@ onMounted(() => {
       </section>
 
       <section class="card">
+        <div class="pref-section" style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <div>
+            <h3 class="pref-title" style="margin: 0">Notify me of pre-releases</h3>
+            <p class="hint" style="margin: 4px 0 0">
+              Check for and offer dev-latest builds when upgrading.
+            </p>
+          </div>
+          <input
+            id="pref-prereleases"
+            type="checkbox"
+            :checked="preReleaseUpdates"
+            aria-label="Offer pre-release updates"
+            @change="setPreReleaseUpdates(($event.target as HTMLInputElement).checked)"
+          />
+        </div>
+      </section>
+
+      <section class="card">
         <h2 class="card-title">Connections</h2>
         <p class="card-desc">
-          Saved Atrium installations. Switch between your local production client, local
-          development install, or a remote mesh server. Sessions and keys are scoped to each
-          origin.
+          Saved Atrium installations. Switch between your local client or a remote mesh
+          server. Sessions and keys are scoped to each origin.
         </p>
         <div v-if="connectionError" class="banner bad">{{ connectionError }}</div>
         <div class="user-list" style="margin-top: 8px">
@@ -141,7 +159,7 @@ onMounted(() => {
                 Open
               </button>
               <button
-                v-if="!profile.url.startsWith('http://127.0.0.1:7360') && !profile.url.startsWith('http://127.0.0.1:7460')"
+                v-if="!profile.url.startsWith('http://127.0.0.1:7360')"
                 class="btn btn-xs btn-danger"
                 type="button"
                 @click="removeConnection(profile.url)"

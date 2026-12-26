@@ -1419,9 +1419,9 @@ pub struct UpgradeRequest {
     pub ids: Vec<String>,
 }
 
-/// Remote upgrades always use the stable release channel.
-fn upgrade_channel(_raw: &str) -> String {
-    "stable".to_string()
+/// Upgrade channel requested by the caller (`stable` unless `dev` is asked for).
+fn upgrade_channel(raw: &str) -> String {
+    atrium_server::version::normalize_channel(raw).to_string()
 }
 
 fn apply_upgrade(node: &mut Value, channel: &str) {

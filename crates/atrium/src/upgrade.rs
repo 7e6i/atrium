@@ -9,8 +9,13 @@ pub struct UpgradeArgs {
     /// Explicit download URL (otherwise choose the platform's release asset).
     #[arg(long)]
     pub url: Option<String>,
-    /// Release channel: `stable` (latest) or `dev` (dev-latest). Defaults to the
-    /// channel derived from the running binary name (`atrium-dev` -> dev).
+    /// Enable pre-release updates (follow the dev-latest release).
+    #[arg(long, conflicts_with = "disable_dev")]
+    pub enable_dev: bool,
+    /// Disable pre-release updates (follow the latest stable release).
+    #[arg(long, conflicts_with = "enable_dev")]
+    pub disable_dev: bool,
+    /// One-off release channel override: `stable` (latest) or `dev` (dev-latest).
     #[arg(long)]
     pub channel: Option<String>,
     /// Do not restart the atrium.service systemd unit after replacing the binary.
@@ -35,12 +40,11 @@ fn restart_service(no_restart: bool, channel: &str) {
     }
     #[cfg(not(windows))]
     {
-        let dev = channel.eq_ignore_ascii_case("dev");
-        let suffix = if dev { "-dev" } else { "" };
+        let _ = channel;
         let mut restarted = Vec::new();
         let mut manual = Vec::new();
         for role in ["server", "storage", "client", "rqlited"] {
-            let unit = format!("atrium-{role}{suffix}.service");
+            let unit = format!("atrium-{role}.service");
             let system_unit = std::path::Path::new("/etc/systemd/system").join(&unit);
             if system_unit.is_file() {
                 let mut cmd = if unsafe { libc_geteuid() } == 0 {
@@ -72,6 +76,47 @@ unsafe fn libc_geteuid() -> u32 {
     geteuid()
 }
 
+fn preferences_path() -> std::path::PathBuf {
+    crate::components::home_dir()
+        .join(".config")
+        .join("atrium")
+        .join("preferences.json")
+}
+
+fn stored_channel() -> String {
+    let raw = std::fs::read_to_string(preferences_path()).unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    atrium_server::version::normalize_channel(
+        value["channel"].as_str().unwrap_or(if std::env::var("ATRIUM_CHANNEL")
+            .map(|c| c.eq_ignore_ascii_case("dev"))
+            .unwrap_or(false)
+        {
+            "dev"
+        } else {
+            "stable"
+        }),
+    )
+    .to_string()
+}
+
+fn save_channel(channel: &str) -> Result<()> {
+    let path = preferences_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut value: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("channel".into(), serde_json::json!(channel));
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&value)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 fn installed_version(exe: &std::path::Path) -> Option<String> {
     let out = std::process::Command::new(exe).arg("--version").output().ok()?;
     if !out.status.success() {
@@ -87,14 +132,16 @@ fn installed_version(exe: &std::path::Path) -> Option<String> {
 }
 
 pub async fn run(args: UpgradeArgs) -> Result<()> {
-    let channel = args
-        .channel
-        .clone()
-        .unwrap_or_else(atrium_server::version::runtime_channel);
-    let channel = if channel.eq_ignore_ascii_case("dev") {
+    let channel = if args.enable_dev {
+        save_channel("dev")?;
         "dev".to_string()
-    } else {
+    } else if args.disable_dev {
+        save_channel("stable")?;
         "stable".to_string()
+    } else if let Some(raw) = args.channel.as_deref() {
+        atrium_server::version::normalize_channel(raw).to_string()
+    } else {
+        stored_channel()
     };
     if args.restart_only {
         restart_service(args.no_restart, &channel);
@@ -104,10 +151,6 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     if !atrium_server::version::current_binary_writable() {
         bail!("Atrium is installed as a system binary. Update it with: sudo atrium upgrade");
     }
-    if channel == "dev" && !atrium_server::version::is_dev_binary() && args.url.is_none() {
-        bail!("the dev channel must be updated with the atrium-dev binary; refusing to overwrite the production atrium binary");
-    }
-
     let current = atrium_server::version::VERSION;
 
     if args.url.is_none() {

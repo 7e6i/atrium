@@ -16,11 +16,7 @@ use tokio::process::Command;
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 
 pub fn component_name(base: &str) -> String {
-    if version::runtime_channel().eq_ignore_ascii_case(version::DEV_CHANNEL) {
-        format!("{base}-dev")
-    } else {
-        base.to_string()
-    }
+    base.to_string()
 }
 
 fn local_hostname() -> String {
@@ -157,17 +153,3 @@ pub fn spawn_component_heartbeat<F>(
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn component_names_are_channel_scoped() {
-        let name = component_name("client");
-        if version::runtime_channel() == version::DEV_CHANNEL {
-            assert_eq!(name, "client-dev");
-        } else {
-            assert_eq!(name, "client");
-        }
-    }
-}

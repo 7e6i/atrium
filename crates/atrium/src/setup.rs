@@ -31,9 +31,6 @@ struct SetupArgs {
     /// Per-admin enrollment token used when joining an existing mesh as an additional server.
     #[arg(long = "join-token", alias = "token")]
     join_token: Option<String>,
-    /// Optional dev control-plane URL when it differs from `--mesh-url`.
-    #[arg(long)]
-    dev_mesh_url: Option<String>,
     #[arg(long, default_value = "default")]
     location: String,
     #[arg(long)]
@@ -55,7 +52,6 @@ struct Selection {
     storage: bool,
     server: bool,
     gui: bool,
-    dev: bool,
 }
 
 fn is_root() -> bool {
@@ -183,7 +179,6 @@ fn parse_component_list(raw: &str) -> Result<Selection> {
             "storage" => sel.storage = true,
             "server" => sel.server = true,
             "gui" => sel.gui = true,
-            "client-dev" | "storage-dev" | "server-dev" => sel.dev = true,
             "" | "none" => {}
             other => bail!("unknown component '{other}' in --components"),
         }
@@ -198,14 +193,6 @@ fn derive_coordinator(control: &str) -> String {
     }
     if let Some(base) = trimmed.strip_suffix(":7461") {
         return format!("{base}:7462");
-    }
-    trimmed.to_string()
-}
-
-fn derive_dev_control(prod: &str) -> String {
-    let trimmed = prod.trim().trim_end_matches('/');
-    if let Some(base) = trimmed.strip_suffix(":7361") {
-        return format!("{base}:7461");
     }
     trimmed.to_string()
 }
@@ -226,27 +213,14 @@ fn init_unix_env() -> Result<()> {
     let bin_dir = target_bin_dir();
     std::fs::create_dir_all(&bin_dir)?;
     let current = std::env::current_exe()?;
-    let current_name = current
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("atrium");
-    let bin_name = if current_name.starts_with("atrium-dev") {
-        "atrium-dev"
-    } else {
-        "atrium"
-    };
-    let prod_exe = bin_dir.join(bin_name);
+    let prod_exe = bin_dir.join("atrium");
     if current != prod_exe {
         let tmp = prod_exe.with_extension(format!("new-{}", std::process::id()));
         std::fs::copy(&current, &tmp)?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, &prod_exe)?;
     }
-    if bin_name == "atrium" {
-        std::env::set_var("ATRIUM_PROD_BIN", &prod_exe);
-    } else {
-        std::env::set_var("ATRIUM_DEV_BIN", &prod_exe);
-    }
+    std::env::set_var("ATRIUM_PROD_BIN", &prod_exe);
     Ok(())
 }
 
@@ -276,17 +250,8 @@ fn init_windows_env() -> Result<()> {
         ("ATRIUM_CLIENT_CACHE_DIR", "cache"),
         ("ATRIUM_STORAGE_CONFIG", "storage.json"),
         ("ATRIUM_NODE_CONFIG", "node.json"),
-        ("ATRIUM_CLIENT_DEV_CONFIG", "client-dev.json"),
-        ("ATRIUM_CLIENT_DEV_KEY_FILE", "client-dev-key.json"),
-        ("ATRIUM_CLIENT_DEV_CACHE_DIR", "cache-dev"),
-        ("ATRIUM_STORAGE_DEV_CONFIG", "storage-dev.json"),
-        ("ATRIUM_NODE_DEV_CONFIG", "node-dev.json"),
     ] {
         std::env::set_var(var, base.join(file));
-    }
-    let dev = bin.join("atrium-dev.exe");
-    if dev.is_file() {
-        std::env::set_var("ATRIUM_DEV_BIN", &dev);
     }
     let rqlited = bin.join("rqlited.exe");
     if rqlited.is_file() {
@@ -322,59 +287,6 @@ fn chown_target(path: &Path) {
     }
     #[cfg(not(unix))]
     let _ = path;
-}
-
-fn ensure_dev_binary() -> Result<()> {
-    let bin_dir = target_bin_dir();
-    let target = bin_dir.join(if cfg!(windows) {
-        "atrium-dev.exe"
-    } else {
-        "atrium-dev"
-    });
-    if target.is_file() {
-        return Ok(());
-    }
-    if let Ok(src) = std::env::var("ATRIUM_DEV_BINARY") {
-        if Path::new(src.trim()).is_file() {
-            std::fs::create_dir_all(&bin_dir)?;
-            std::fs::copy(src.trim(), &target)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
-            }
-            return Ok(());
-        }
-    }
-    let asset = if cfg!(target_os = "windows") {
-        "atrium.exe"
-    } else if cfg!(target_os = "macos") {
-        "atrium-macos-universal"
-    } else {
-        "atrium-linux-x86_64"
-    };
-    let url = format!("https://github.com/7e6i/atrium/releases/download/dev-latest/{asset}");
-    println!("Downloading dev binary from {url}");
-    let resp = ureq::get(&url)
-        .timeout(std::time::Duration::from_secs(180))
-        .call()
-        .with_context(|| format!("download {url}"))?;
-    let mut bytes = Vec::new();
-    use std::io::Read;
-    resp.into_reader().read_to_end(&mut bytes)?;
-    if bytes.is_empty() {
-        bail!("downloaded dev binary is empty");
-    }
-    std::fs::create_dir_all(&bin_dir)?;
-    let tmp = target.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, &bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
-    std::fs::rename(&tmp, &target)?;
-    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -564,21 +476,18 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
                 storage: true,
                 server: true,
                 gui: false,
-                dev: false,
             },
             "client" => Selection {
                 client: true,
                 storage: false,
                 server: false,
                 gui: true,
-                dev: false,
             },
             _ => Selection {
                 client: true,
                 storage: true,
                 server: false,
                 gui: true,
-                dev: false,
             },
         };
         if !interactive {
@@ -589,16 +498,11 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             let storage = ask_yes_no("Install Storage (share space with the mesh)?", base.storage);
             let server = ask_yes_no("Install Server (control plane/coordination)?", base.server);
             let gui = ask_yes_no("Install GUI (management app)?", client);
-            let dev = ask_yes_no(
-                "Install dev components (client-dev, storage-dev, server-dev)?",
-                base.dev,
-            );
             Selection {
                 client,
                 storage,
                 server,
                 gui,
-                dev,
             }
         }
     };
@@ -717,26 +621,8 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         "http://127.0.0.1:7361".to_string()
     };
     let prod_coord = derive_coordinator(&prod_control);
-    let derived_dev = if let Some(u) = opts.dev_mesh_url.as_deref() {
-        u.trim().trim_end_matches('/').to_string()
-    } else if !mesh_url.is_empty() {
-        derive_dev_control(&mesh_url)
-    } else if sel.dev {
-        "http://127.0.0.1:7461".to_string()
-    } else {
-        String::new()
-    };
-    let dev_control = if derived_dev.is_empty() {
-        "http://127.0.0.1:7461".to_string()
-    } else {
-        derived_dev
-    };
-    let dev_coord = derive_coordinator(&dev_control);
 
-    if sel.dev {
-        ensure_dev_binary()?;
-    }
-    if sel.server || sel.dev {
+    if sel.server {
         ensure_rqlited()?;
         if let Some(path) = rqlited_path() {
             std::env::set_var("ATRIUM_RQLITED_BIN", path);
@@ -761,7 +647,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             args.push("--edge-bind".to_string());
             args.push(edge.to_string());
         }
-        components::enable_server(os_args(&args), false)?;
+        components::enable_server(os_args(&args))?;
     }
     if sel.storage {
         let bytes = (storage_gb * 1024.0 * 1024.0 * 1024.0).round() as u64;
@@ -773,7 +659,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             "--volume".to_string(), volume,
             "--location".to_string(), location.clone(),
         ];
-        components::enable_storage(os_args(&args), false)?;
+        components::enable_storage(os_args(&args))?;
     }
     if sel.client {
         let mut args = vec![
@@ -785,48 +671,10 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             args.push("--coordinator".to_string());
             args.push(prod_coord.clone());
         }
-        components::enable_client(os_args(&args), false)?;
+        components::enable_client(os_args(&args))?;
     }
     if sel.gui {
         components::enable_gui(Vec::new())?;
-    }
-
-    let dev_sync = home.join("Atrium-dev").to_string_lossy().to_string();
-    #[cfg(target_os = "windows")]
-    let dev_storage = windows_base_dir().join("data-dev").to_string_lossy().to_string();
-    #[cfg(not(target_os = "windows"))]
-    let dev_storage = home.join("atrium-data-dev").to_string_lossy().to_string();
-    if sel.dev {
-        let mut server_args = vec![
-            "--bootstrap".to_string(),
-            "--location".to_string(),
-            location.clone(),
-            "--id".to_string(),
-            format!("{host}-dev"),
-        ];
-        if let Some(edge) = opts.edge_bind.as_deref() {
-            let dev_edge = if edge == "0.0.0.0:80" { "127.0.0.1:8080" } else { edge };
-            server_args.push("--edge-bind".to_string());
-            server_args.push(dev_edge.to_string());
-        }
-        components::enable_server(os_args(&server_args), true)?;
-        let dev_bytes = 10u64 * 1024 * 1024 * 1024;
-        let dev_volume = format!("{dev_storage}={dev_bytes}");
-        let storage_args = vec![
-            "--id".to_string(), format!("{host}-dev"),
-            "--coordinator".to_string(), dev_coord.clone(),
-            "--control".to_string(), dev_control.clone(),
-            "--volume".to_string(), dev_volume,
-            "--location".to_string(), location.clone(),
-        ];
-        components::enable_storage(os_args(&storage_args), true)?;
-        let client_args = vec![
-            "--server".to_string(), dev_control.clone(),
-            "--volume".to_string(), dev_sync,
-            "--listen".to_string(), "127.0.0.1:7460".to_string(),
-            "--coordinator".to_string(), dev_coord,
-        ];
-        components::enable_client(os_args(&client_args), true)?;
     }
 
     let _ = &mut sync_dir;
@@ -889,7 +737,6 @@ fn install_windows_service(host: &str) -> Result<()> {
     let base = windows_base_dir();
     let bin = base.join("bin");
     let exe = bin.join("atrium.exe");
-    let dev_exe = bin.join("atrium-dev.exe");
     let rqlite_exe = rqlited_path().unwrap_or_else(|| bin.join("rqlited.exe"));
     if !exe.is_file() {
         bail!("Atrium binary not found at {}", exe.display());
@@ -897,7 +744,6 @@ fn install_windows_service(host: &str) -> Result<()> {
     let base_s = base.to_string_lossy().to_string();
     let bin_s = bin.to_string_lossy().to_string();
     let exe_s = exe.to_string_lossy().to_string();
-    let dev_s = dev_exe.to_string_lossy().to_string();
     let rq_s = rqlite_exe.to_string_lossy().to_string();
     let adv = tailscale_ipv4();
 
@@ -909,14 +755,6 @@ fn install_windows_service(host: &str) -> Result<()> {
     children.push(serde_json::json!({
         "name": "storage", "component": "storage", "exe": exe_s,
         "args": ["storage", "run", "--config", format!("{base_s}\\storage.json")]
-    }));
-    children.push(serde_json::json!({
-        "name": "client-dev", "component": "client-dev", "exe": dev_s,
-        "args": ["client", "--config", format!("{base_s}\\client-dev.json"), "run"]
-    }));
-    children.push(serde_json::json!({
-        "name": "storage-dev", "component": "storage-dev", "exe": dev_s,
-        "args": ["storage", "run", "--config", format!("{base_s}\\storage-dev.json")]
     }));
     if rqlite_exe.is_file() {
         let rqlite_dir = base.join("data").join("rqlite");
@@ -961,41 +799,6 @@ fn install_windows_service(host: &str) -> Result<()> {
             }
         }));
 
-        let rqlite_dev_dir = base.join("data-dev").join("rqlite");
-        std::fs::create_dir_all(&rqlite_dev_dir)?;
-        let mut rq_dev_args = vec![
-            "-node-id".to_string(), format!("{host}-dev"),
-            "-http-addr".to_string(), "0.0.0.0:4401".to_string(),
-            "-raft-addr".to_string(), "0.0.0.0:4402".to_string(),
-            "-raft-heartbeat-timeout".to_string(), "3s".to_string(),
-            "-raft-election-timeout".to_string(), "5s".to_string(),
-            "-raft-commit-timeout".to_string(), "500ms".to_string(),
-            "-raft-leader-lease-timeout".to_string(), "2s".to_string(),
-        ];
-        if !adv.is_empty() {
-            rq_dev_args.push("-http-adv-addr".to_string());
-            rq_dev_args.push(format!("{adv}:4401"));
-            rq_dev_args.push("-raft-adv-addr".to_string());
-            rq_dev_args.push(format!("{adv}:4402"));
-        }
-        rq_dev_args.push(rqlite_dev_dir.to_string_lossy().to_string());
-        children.push(serde_json::json!({
-            "name": "rqlited-dev", "component": "rqlited-dev", "exe": rq_s, "args": rq_dev_args
-        }));
-        children.push(serde_json::json!({
-            "name": "server-dev", "component": "server-dev", "exe": dev_s,
-            "args": ["server", "--config", format!("{base_s}\\node-dev.json"), "run",
-                     "--listen", "0.0.0.0:7461", "--coord-listen", "0.0.0.0:7462",
-                     "--edge-bind", "127.0.0.1:8080"],
-            "env": {
-                "NODE_ID": format!("{host}-dev"),
-                "ATRIUM_RQLITE_URL": "http://127.0.0.1:4401",
-                "ATRIUM_MESH_INPROCESS": "1",
-                "ATRIUM_ZERO_TRUST": "1",
-                "ATRIUM_SERVER_ROLE": "1",
-                "ATRIUM_REPLICATION": "1"
-            }
-        }));
     }
     let log_dir = base.join("logs");
     std::fs::create_dir_all(&log_dir)?;
@@ -1009,7 +812,7 @@ fn install_windows_service(host: &str) -> Result<()> {
     )?;
     let _ = &bin_s;
 
-    for port in [7360, 7361, 7362, 7363, 7460, 7461, 7462, 7463, 80, 8080, 8081, 4001, 4002, 4401, 4402] {
+    for port in [7360, 7361, 7362, 7363, 80, 8081, 4001, 4002] {
         let _ = Command::new("netsh")
             .args([
                 "advfirewall",
@@ -1171,13 +974,12 @@ fn write_launchd_daemon(
 fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str) -> Result<()> {
     let bin_dir = target_bin_dir();
     let prod = bin_dir.join("atrium");
-    let dev = bin_dir.join("atrium-dev");
     let rqlited = rqlited_path().ok_or_else(|| anyhow::anyhow!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN"))?;
     let config_dir = home.join(".config").join("atrium");
     let adv = mac_tailscale_ipv4();
     let adv = if adv.is_empty() { host.to_string() } else { adv };
 
-    if sel.server || sel.dev {
+    if sel.server {
         let (rq_label, rq_args, rq_data, rq_http, rq_raft) = if sel.server {
             let mut args = vec![
                 "-node-id".to_string(), host.to_string(),
@@ -1227,42 +1029,6 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
             ];
             write_launchd_daemon("net.atrium.server", &prod, &server_args, &envs, user, home)?;
         }
-        if sel.dev {
-            let mut args = vec![
-                "-node-id".to_string(), format!("{host}-dev"),
-                "-http-addr".to_string(), "0.0.0.0:4401".to_string(),
-                "-raft-addr".to_string(), "0.0.0.0:4402".to_string(),
-                "-raft-heartbeat-timeout".to_string(), "3s".to_string(),
-                "-raft-election-timeout".to_string(), "5s".to_string(),
-                "-raft-commit-timeout".to_string(), "500ms".to_string(),
-                "-raft-leader-lease-timeout".to_string(), "2s".to_string(),
-                "-http-adv-addr".to_string(), format!("{adv}:4401"),
-                "-raft-adv-addr".to_string(), format!("{adv}:4402"),
-            ];
-            let data = home.join(".local").join("share").join("atrium").join("rqlite-dev");
-            std::fs::create_dir_all(&data)?;
-            chown_target(&data);
-            args.push(data.to_string_lossy().to_string());
-            write_launchd_daemon("net.atrium.rqlited-dev", &rqlited, &args, &[], user, home)?;
-            let server_args = vec![
-                "server".to_string(),
-                "--config".to_string(),
-                config_dir.join("node-dev.json").to_string_lossy().to_string(),
-                "run".to_string(),
-                "--listen".to_string(), "0.0.0.0:7461".to_string(),
-                "--coord-listen".to_string(), "0.0.0.0:7462".to_string(),
-                "--edge-bind".to_string(), "127.0.0.1:8080".to_string(),
-            ];
-            let envs = vec![
-                ("NODE_ID", format!("{host}-dev")),
-                ("ATRIUM_RQLITE_URL", "http://127.0.0.1:4401".to_string()),
-                ("ATRIUM_MESH_INPROCESS", "1".to_string()),
-                ("ATRIUM_ZERO_TRUST", "1".to_string()),
-                ("ATRIUM_SERVER_ROLE", "1".to_string()),
-                ("ATRIUM_REPLICATION", "1".to_string()),
-            ];
-            write_launchd_daemon("net.atrium.server-dev", &dev, &server_args, &envs, user, home)?;
-        }
     }
     if sel.client {
         let args = vec![
@@ -1281,22 +1047,6 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
             config_dir.join("storage.json").to_string_lossy().to_string(),
         ];
         write_launchd_daemon("net.atrium.storage", &prod, &args, &[], user, home)?;
-    }
-    if sel.dev {
-        let args = vec![
-            "client".to_string(),
-            "--config".to_string(),
-            config_dir.join("client-dev.json").to_string_lossy().to_string(),
-            "run".to_string(),
-        ];
-        write_launchd_daemon("net.atrium.client-dev", &dev, &args, &[], user, home)?;
-        let args = vec![
-            "storage".to_string(),
-            "run".to_string(),
-            "--config".to_string(),
-            config_dir.join("storage-dev.json").to_string_lossy().to_string(),
-        ];
-        write_launchd_daemon("net.atrium.storage-dev", &dev, &args, &[], user, home)?;
     }
     Ok(())
 }

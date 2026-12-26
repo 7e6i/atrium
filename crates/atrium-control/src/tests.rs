@@ -1265,7 +1265,7 @@ async fn node_upgrade_request_is_owner_or_admin_and_stored() {
         .post("/api/nodes/dev1/upgrade", json!({"channel": "dev"}))
         .await;
     assert_eq!(code, StatusCode::OK, "{updated}");
-    assert_eq!(updated["node"]["desired"]["upgrade"]["channel"], "stable");
+    assert_eq!(updated["node"]["desired"]["upgrade"]["channel"], "dev");
     assert!(
         updated["node"]["desired"]["upgrade"]["requested_at"]
             .as_u64()

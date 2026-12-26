@@ -1,6 +1,7 @@
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::state::AppState;
@@ -45,8 +46,14 @@ pub async fn version_handler(State(state): State<Arc<AppState>>) -> Json<Value> 
     Json(payload)
 }
 
-pub async fn version_check_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
-    Json(atrium_server::version::check_update(&state.client, &repo(), VERSION).await)
+pub async fn version_check_handler(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let channel = atrium_server::version::normalize_channel(
+        params.get("channel").map(String::as_str).unwrap_or("stable"),
+    );
+    Json(atrium_server::version::check_update_channel(&state.client, &repo(), VERSION, channel).await)
 }
 
 #[cfg(test)]

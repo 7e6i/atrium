@@ -112,7 +112,8 @@ export const api = {
   version: () => request('/api/version'),
   keyStatus: () => request('/api/keys'),
   changePassword: (body: unknown) => post('/api/auth/password', body),
-  versionCheck: () => request('/api/version/check'),
+  versionCheck: (channel?: string) =>
+    request(channel ? `/api/version/check?channel=${encodeURIComponent(channel)}` : '/api/version/check'),
   repoSnapshots: (owner: string) =>
     request(`/api/repos/${encodeURIComponent(owner)}/snapshots`),
   repoTree: (owner: string, path = '') =>

@@ -1,5 +1,6 @@
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
+import { preferredChannel, preReleaseUpdates } from './releaseChannel'
 
 export interface VersionInfo {
   version: string
@@ -33,13 +34,17 @@ export function useUpdates() {
       if (!current.value) {
         current.value = await api.version()
       }
-      update.value = await api.versionCheck()
+      update.value = await api.versionCheck(preferredChannel())
     } catch {
       // Update checks are best-effort; ignore network/GitHub failures.
     } finally {
       loading.value = false
     }
   }
+
+  watch(preReleaseUpdates, () => {
+    refresh()
+  })
 
   onMounted(() => {
     refresh()

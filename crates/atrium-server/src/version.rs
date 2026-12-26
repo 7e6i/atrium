@@ -21,9 +21,8 @@ pub const GIT_COMMIT: &str = match option_env!("ATRIUM_GIT_COMMIT") {
     None => "unknown",
 };
 
-/// Build channel. Releases are always stable; the runtime channel may be
-/// `dev` when the executable is installed as `atrium-dev` (or
-/// `ATRIUM_CHANNEL=dev`).
+/// Release channels. Every build is the same binary; the channel only chooses
+/// which GitHub release a check/upgrade follows.
 pub const BUILD_CHANNEL: &str = "stable";
 pub const DEV_CHANNEL: &str = "dev";
 pub const STABLE_TAG: &str = "latest";
@@ -31,37 +30,27 @@ pub const DEV_TAG: &str = "dev-latest";
 
 pub const DEFAULT_REPO: &str = "7e6i/atrium";
 
-/// Channel selected by the running executable/process.
-pub fn runtime_channel() -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("atrium-dev") {
-                return DEV_CHANNEL.to_string();
-            }
-        }
+/// Normalize a user-supplied channel name to `stable` or `dev`.
+pub fn normalize_channel(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case(DEV_CHANNEL) {
+        DEV_CHANNEL
+    } else {
+        BUILD_CHANNEL
     }
+}
+
+/// Informational channel reported by a process when no preference is passed.
+pub fn runtime_channel() -> String {
     if let Ok(channel) = std::env::var("ATRIUM_CHANNEL") {
-        let channel = channel.trim().to_lowercase();
-        if channel == DEV_CHANNEL {
-            return channel;
+        if normalize_channel(&channel) == DEV_CHANNEL {
+            return DEV_CHANNEL.to_string();
         }
     }
     BUILD_CHANNEL.to_string()
 }
 
-pub fn is_dev_binary() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("atrium-dev"))
-        })
-        .unwrap_or(false)
-}
-
 pub fn channel_tag(channel: &str) -> &'static str {
-    if channel.eq_ignore_ascii_case(DEV_CHANNEL) {
+    if normalize_channel(channel) == DEV_CHANNEL {
         DEV_TAG
     } else {
         STABLE_TAG
@@ -125,26 +114,13 @@ fn latest_from_release(body: &Value) -> Option<String> {
         .filter(|s| parse_version(s).iter().any(|n| *n > 0))
 }
 
-/// Check GitHub releases for a newer build.
-///
-/// Results are cached for 30 seconds per repo. After that, requests are
-/// conditional (`If-None-Match`), so an unchanged release is a cheap `304`
-/// instead of repeatedly counting against GitHub's API rate limit.
-pub async fn check_update(client: &Client, repo: &str, current: &str) -> Value {
-    check_update_channel(client, repo, current, &runtime_channel()).await
-}
-
 pub async fn check_update_channel(
     client: &Client,
     repo: &str,
     current: &str,
     channel: &str,
 ) -> Value {
-    let channel = if channel.eq_ignore_ascii_case(DEV_CHANNEL) {
-        DEV_CHANNEL
-    } else {
-        BUILD_CHANNEL
-    };
+    let channel = normalize_channel(channel);
     let tag = channel_tag(channel);
     let cache_key = format!("{repo}:{channel}");
     let (cached_value, cached_etag) = {
@@ -327,8 +303,7 @@ pub fn release_asset_url_channel(repo: &str, channel: &str) -> Result<String, St
     let dev = channel.eq_ignore_ascii_case(DEV_CHANNEL);
     // Both channels publish the same generic asset names; the release channel
     // (dev-latest prerelease vs GitHub's latest stable release) determines
-    // which bytes you get, and the installed filename determines the runtime
-    // channel (`atrium` vs `atrium-dev`).
+    // which bytes you get.
     let base = if dev {
         format!("https://github.com/{repo}/releases/download/{DEV_TAG}")
     } else {
@@ -438,8 +413,4 @@ pub fn current_binary_writable() -> bool {
     }
 }
 
-/// Download the latest stable release binary and replace the running executable.
-pub async fn replace_current_binary(repo: &str) -> Result<PathBuf, String> {
-    replace_current_binary_channel(repo, &runtime_channel()).await
-}
 

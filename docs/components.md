@@ -30,11 +30,9 @@ Choose a starting point [1/2/3] (default 2):
 | Storage | Yes | No | Yes |
 | Server | Yes | No | No |
 | GUI | No | Yes | follows Client |
-| Dev components | No | No | No |
 
 Non-interactive setup can use `sudo atrium setup --preset server|client|custom`
 with `--yes`. An explicit `--components` list takes precedence over the preset.
-The dev-components question stays separate and defaults to No in every preset.
 
 ## Components
 
@@ -81,8 +79,7 @@ Runs the control plane and coordination services for a mesh.
 - The first server bootstraps a new mesh and its first administrator account.
   Additional servers need a per-admin enrollment token.
 - Configuration: `~/.config/atrium/node.json`.
-- Services: `atrium-rqlited.service` and `atrium-server.service` (plus
-  `*-dev` variants for development meshes).
+- Services: `atrium-rqlited.service` and `atrium-server.service`.
 
 A server does not store user keys or decrypt files. It can run with or without
 the `storage` component; enabling both on an always-on machine is the simplest
@@ -95,25 +92,10 @@ The native management/desktop app.
 - Installs the Tauri webview shell and a launcher (`atrium-gui`, plus
   `~/.local/bin/atrium-ui` and an application-menu entry on Linux).
 - The GUI is a shell over a mesh/local UI connection: it can open the local
-  production client (`127.0.0.1:7360`), a development client
-  (`127.0.0.1:7460`), or a remote server UI from **Preferences → Connections**.
+  client (`127.0.0.1:7360`) or a remote server UI from **Preferences → Connections**.
 - It does not run a background service.
 - Default selection follows the Client choice: enabled by default when Client
   is selected, disabled by default otherwise.
-
-### Development components (`client-dev`, `storage-dev`, `server-dev`)
-
-Side-by-side development/test copies of each service, built from the dev
-channel (`atrium-dev`).
-
-- Separate config files (`client-dev.json`, `storage-dev.json`,
-  `node-dev.json`) and keys.
-- Ports shifted by +100: client `7460`, control `7461`, coordinator `7462`,
-  storage `7463`; rqlite uses `4401`/`4402`.
-- Separate default folders (`~/Atrium-dev`, `~/atrium-data-dev`) and data
-  directories.
-- Disabled by default. Enable them when you want to test a dev mesh on the same
-  machines as production.
 
 ## Common layouts
 
@@ -121,7 +103,6 @@ channel (`atrium-dev`).
 |---|---|---|
 | Always-on server | `server`, `storage` | Hosts the control plane, coordinator, rqlite and disk storage. |
 | Laptop / desktop | `client`, `gui` (optionally `storage`) | Syncs files and provides the management app; storage is optional. |
-| Development on either machine | `client-dev`, `storage-dev`, `server-dev` | Runs alongside production on +100 ports with separate config/data. |
 
 ## Services and login sessions
 
@@ -169,9 +150,9 @@ restart or update them.
 
 ## Release channels
 
-- `atrium` — stable channel (`releases/latest`).
-- `atrium-dev` — development channel (`dev-latest`), used by the `*-dev`
-  components.
-
-Both use the same generic release asset names. See [config.md](config.md) for
-where each component stores its configuration and defaults.
+One installed `atrium` binary tracks either stable (`releases/latest`) or
+pre-release (`dev-latest`) builds. Toggle with
+`atrium upgrade --enable-dev` / `--disable-dev`, or **Preferences →
+Pre-release updates** in the GUI, which affects in-app version checks and
+upgrades for that browser. See [config.md](config.md) for where each component
+stores its configuration and defaults.

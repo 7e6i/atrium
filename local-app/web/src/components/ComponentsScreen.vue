@@ -20,24 +20,13 @@ const rqlite = ref<any>(null)
 const profiles = ref(loadProfiles())
 const currentUrl = currentOriginUrl()
 
-const COMPONENT_NAMES = [
-  'client',
-  'storage',
-  'server',
-  'gui',
-  'client-dev',
-  'storage-dev',
-  'server-dev',
-]
+const COMPONENT_NAMES = ['client', 'storage', 'server', 'gui']
 
 const COMPONENT_LABELS: Record<string, string> = {
   client: 'Client',
   storage: 'Storage',
   server: 'Server',
   gui: 'GUI app',
-  'client-dev': 'Client (dev)',
-  'storage-dev': 'Storage (dev)',
-  'server-dev': 'Server (dev)',
 }
 
 function componentLabel(name: string): string {
@@ -229,7 +218,7 @@ onMounted(refresh)
           <div class="hint" style="margin-top: 8px">
             Registry: <code>{{ local.registry_path }}</code>. Use
             <code>atrium components enable|disable &lt;component&gt;</code> on the machine to change
-            services (dev instances are controlled by <code>atrium-dev components ...</code>).
+            services.
           </div>
         </div>
       </section>

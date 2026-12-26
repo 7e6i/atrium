@@ -38,13 +38,12 @@ tokens.
 ## Branches and releases
 
 - Feature branches + PRs run CI only (no release).
-- The release workflow currently builds `/latest` on main; while developing,
-  keep production nodes on a pinned build (`ATRIUM_AUTO_UPGRADE=0`) or move
-  releases to tags/manual promotion so every test commit does not update the
-  family mesh.
+- The release workflow publishes each main build as a dev prerelease; the
+  **Promote Release** workflow marks a chosen tag as stable latest. Upgrades
+  are manual, so production nodes only move when you run `atrium upgrade` or
+  click Upgrade.
 - Developer guide rule: never copy `target/release/atrium` over
-  `/usr/local/bin/atrium`; run `target/debug/atrium` or a separately installed
-  dev binary/channel.
+  `/usr/local/bin/atrium`; run `target/debug/atrium` locally.
 
 ## Manual test matrix
 

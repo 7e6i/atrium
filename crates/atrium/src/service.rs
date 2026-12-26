@@ -71,12 +71,6 @@ mod imp {
         storage: bool,
         #[serde(default)]
         server: bool,
-        #[serde(default, rename = "client-dev")]
-        client_dev: bool,
-        #[serde(default, rename = "storage-dev")]
-        storage_dev: bool,
-        #[serde(default, rename = "server-dev")]
-        server_dev: bool,
     }
 
     impl Components {
@@ -85,9 +79,6 @@ mod imp {
                 client: true,
                 storage: true,
                 server: true,
-                client_dev: true,
-                storage_dev: true,
-                server_dev: true,
             }
         }
         fn allows(&self, name: &str) -> bool {
@@ -96,10 +87,6 @@ mod imp {
                 "storage" => self.storage,
                 "server" => self.server,
                 "rqlited" => self.server,
-                "client-dev" => self.client_dev,
-                "storage-dev" => self.storage_dev,
-                "server-dev" => self.server_dev,
-                "rqlited-dev" => self.server_dev,
                 _ => true,
             }
         }
