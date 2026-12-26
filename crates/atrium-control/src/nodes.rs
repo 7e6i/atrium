@@ -733,10 +733,24 @@ pub async fn node_register(
     if crate::auth::setup_complete(&state) {
         let supplied = body["token"].as_str().unwrap_or("").trim();
         enrollment_owner = crate::enrollment::consume_for_node(&state, &id, supplied)?;
-        if enrollment_owner.is_none() {
+        let bootstrap_ok = {
+            let supplied_bootstrap = body["bootstrap_token"].as_str().unwrap_or("").trim();
+            let expected = std::env::var("ATRIUM_BOOTSTRAP_TOKEN").unwrap_or_default();
+            let expected = expected.trim();
+            !supplied_bootstrap.is_empty()
+                && !expected.is_empty()
+                && crate::auth::constant_time_eq(supplied_bootstrap.as_bytes(), expected.as_bytes())
+        };
+        if enrollment_owner.is_none() && !bootstrap_ok {
             return Err(ApiError::forbidden(
                 "A valid enrollment token is required to register this node.",
             ));
+        }
+        if enrollment_owner.is_none() && bootstrap_ok {
+            enrollment_owner = crate::auth::list_users(&state)
+                .into_values()
+                .find(|user| user.role == "admin")
+                .map(|user| user.username);
         }
     }
     let name = body["name"].as_str().unwrap_or("").trim().to_string();
@@ -878,6 +892,38 @@ pub async fn node_set_desired(
     node["desired"] = desired.clone();
     save_nodes(&state, &nodes)?;
     Ok(Json(json!({"desired": desired})))
+}
+
+/// Update only the storage volume list for a node. Used by the local storage
+/// component CLI; authenticated by the node token like the other node APIs.
+pub async fn node_set_storage_volumes(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(node_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    check_node_token(&state, &headers, &node_id)?;
+    let raw = body["storage_volumes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut volumes = Vec::new();
+    for item in raw {
+        volumes.push(normalize_storage_volume(&item)?);
+    }
+    let mut nodes = load_nodes_checked(&state)?;
+    let node = nodes.get_mut(&node_id).ok_or_else(|| {
+        ApiError::not_found("Node is not registered with this mesh.")
+    })?;
+    if let Some(obj) = node["desired"].as_object_mut() {
+        obj.insert("storage_volumes".into(), Value::Array(volumes.clone()));
+    }
+    save_nodes(&state, &nodes)?;
+    Ok(Json(json!({
+        "ok": true,
+        "node_id": node_id,
+        "storage_volumes": volumes,
+    })))
 }
 
 /// Receive a node's encrypted live filesystem manifest.

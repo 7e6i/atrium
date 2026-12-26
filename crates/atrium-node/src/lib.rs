@@ -406,6 +406,9 @@ struct AgentFile {
     /// Enrollment token used to (re)register with the control plane.
     #[serde(default)]
     join_token: Option<String>,
+    /// Server-local bootstrap token used for the server node's own registration.
+    #[serde(default)]
+    bootstrap_token: Option<String>,
     /// Per-node token issued by the control plane at registration; sent as
     /// x-node-token on agent API calls.
     #[serde(default)]
@@ -651,6 +654,7 @@ async fn register_agent(
             "tailscale_name": tailscale_name,
             "tailnet_ip": tailnet_ip,
             "token": file.join_token,
+            "bootstrap_token": file.bootstrap_token,
             "defaults": file.desired,
         }))
         .timeout(Duration::from_secs(10))

@@ -232,6 +232,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/nodes/:node_id/desired",
             post(nodes::node_set_desired),
         )
+        .route(
+            "/api/nodes/:node_id/storage-volumes",
+            post(nodes::node_set_storage_volumes),
+        )
         .route("/api/nodes/:node_id/status", post(nodes::node_status))
         .route("/api/nodes/:node_id/manifest", post(nodes::node_manifest))
         .route("/api/nodes/:node_id/peers", get(map::node_peers))

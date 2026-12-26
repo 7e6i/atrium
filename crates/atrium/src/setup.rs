@@ -34,10 +34,6 @@ struct SetupArgs {
     #[arg(long, default_value = "default")]
     location: String,
     #[arg(long)]
-    storage_dir: Option<String>,
-    #[arg(long)]
-    storage_gb: Option<f64>,
-    #[arg(long)]
     sync_dir: Option<String>,
     #[arg(long)]
     edge_bind: Option<String>,
@@ -512,36 +508,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     let location = opts.location.trim().to_string();
 
     let default_sync = home.join("Atrium").to_string_lossy().to_string();
-    #[cfg(target_os = "windows")]
-    let default_storage = windows_base_dir().join("data").to_string_lossy().to_string();
-    #[cfg(not(target_os = "windows"))]
-    let default_storage = home.join("atrium-data").to_string_lossy().to_string();
     let mut sync_dir = opts.sync_dir.clone().unwrap_or(default_sync);
-    let mut storage_dir = opts.storage_dir.clone().unwrap_or(default_storage);
-    let mut storage_gb = opts.storage_gb.unwrap_or(100.0);
-    if interactive && sel.storage {
-        println!("\n\tConfigure defaults (can change later). See docs/config.md for more details.");
-        let ans = ask_line(&format!("\n\tStorage volume [{storage_dir}]: "));
-        if !ans.is_empty() {
-            storage_dir = ans;
-        }
-        loop {
-            let ans = ask_line(&format!("\n\tStorage capacity (GiB) [{storage_gb}]: "));
-            if ans.is_empty() {
-                break;
-            }
-            match ans.parse::<f64>() {
-                Ok(v) if v > 0.0 => {
-                    storage_gb = v;
-                    break;
-                }
-                _ => println!("\tEnter a positive number."),
-            }
-        }
-    }
-    if storage_gb <= 0.0 || !storage_gb.is_finite() {
-        bail!("storage capacity must be a positive number");
-    }
     let mut mesh_url = opts.mesh_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string();
     let mut join_token = opts.join_token.clone().unwrap_or_default().trim().to_string();
     let mut server_join = false;
@@ -616,13 +583,10 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         components::enable_server(os_args(&args))?;
     }
     if sel.storage {
-        let bytes = (storage_gb * 1024.0 * 1024.0 * 1024.0).round() as u64;
-        let volume = format!("{storage_dir}={bytes}");
         let args = vec![
             "--id".to_string(), host.clone(),
             "--coordinator".to_string(), prod_coord.clone(),
             "--control".to_string(), prod_control.clone(),
-            "--volume".to_string(), volume,
             "--location".to_string(), location.clone(),
         ];
         components::enable_storage(os_args(&args))?;
@@ -647,7 +611,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     }
 
     let _ = &mut sync_dir;
-    let _ = &mut storage_dir;
 
     #[cfg(target_os = "windows")]
     install_windows_service(&host)?;
@@ -655,6 +618,9 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     install_launchd_services(sel, &home, &host, &target_user_name())?;
 
     println!("\nSetup complete. Check components with: atrium components status");
+    if sel.storage {
+        println!("Storage is installed with no volumes. After claiming the server, add one with: sudo atrium storage volume add <path> <size>");
+    }
     if sel.client {
         if prod_control.is_empty() {
             println!("Open the Atrium client UI at http://127.0.0.1:7360 (or the Atrium GUI) to enter the server URL and sign in.");
@@ -690,6 +656,17 @@ fn node_rqlite_join(path: &Path) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn node_bootstrap_token(path: &Path) -> String {
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let config: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    config["bootstrap_token"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
 }
 
 #[cfg(target_os = "windows")]
@@ -736,6 +713,7 @@ fn install_windows_service(host: &str) -> Result<()> {
         let rqlite_dir = base.join("data").join("rqlite");
         std::fs::create_dir_all(&rqlite_dir)?;
         let rqlite_join = node_rqlite_join(&base.join("node.json"));
+        let bootstrap_token = node_bootstrap_token(&base.join("node.json"));
         let mut rq_args = vec![
             "-node-id".to_string(), host.to_string(),
             "-http-addr".to_string(), "0.0.0.0:4001".to_string(),
@@ -771,7 +749,8 @@ fn install_windows_service(host: &str) -> Result<()> {
                 "ATRIUM_MESH_INPROCESS": "1",
                 "ATRIUM_ZERO_TRUST": "1",
                 "ATRIUM_SERVER_ROLE": "1",
-                "ATRIUM_REPLICATION": "2"
+                "ATRIUM_REPLICATION": "2",
+                "ATRIUM_BOOTSTRAP_TOKEN": bootstrap_token
             }
         }));
 
@@ -1002,6 +981,7 @@ fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str)
                 ("ATRIUM_ZERO_TRUST", "1".to_string()),
                 ("ATRIUM_SERVER_ROLE", "1".to_string()),
                 ("ATRIUM_REPLICATION", "2".to_string()),
+                ("ATRIUM_BOOTSTRAP_TOKEN", node_bootstrap_token(&config_dir.join("node.json"))),
             ];
             write_launchd_daemon("net.atrium.server", &prod, &server_args, &envs, user, home)?;
         }

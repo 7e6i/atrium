@@ -18,7 +18,6 @@ installer and where to change them later.
 | `~/.config/atrium/preferences.json` | Installation preferences, including the release channel (`stable` or `dev`). |
 | `~/.local/share/atrium/rqlite` | Production metadata database. |
 | `~/Atrium` | Default client sync folder. |
-| `~/atrium-data` | Default storage volume directory. |
 | `/etc/systemd/system/atrium-*.service` | Linux system service units (installed via sudo, run as the invoking user). |
 
 ### Windows
@@ -40,8 +39,6 @@ change them.
 | Owner | Client owner is bound during first-run onboarding; server installs start unowned (`default`) and are claimed by the first administrator |
 | Location | `default` (an arbitrary failure-domain label such as `home`) |
 | Client sync folder | `~/Atrium` |
-| Storage volume | `~/atrium-data` |
-| Storage capacity | `100` GiB |
 | Mesh/control URL | local `http://127.0.0.1:7361` unless `--mesh-url` is given |
 | GUI | installed when Client is selected; otherwise optional |
 
@@ -75,10 +72,16 @@ local UI/GUI on first launch to enter it. Pass `--mesh-url` (for example
 `http://server-host:7361`) to preconfigure the client non-interactively. See
 [components.md](components.md#setup-presets).
 
-When Storage is selected, the installer then asks for the storage defaults:
+Storage installs with no volumes or capacity by default. After the server is
+claimed, add volumes explicitly:
 
-- **Storage volume** — directory for the storage component's blobs.
-- **Storage capacity (GiB)** — hard capacity for that volume (default `100`).
+```bash
+sudo atrium storage volume list
+sudo atrium storage volume add /srv/atrium 500G
+sudo atrium storage volume remove /srv/atrium
+```
+
+No directory is created and no capacity is assumed until you add a volume.
 
 The installer prints prompts with `[Y/n]` (default Yes — press Enter) and
 `[y/N]` (default No — press Enter).
@@ -130,8 +133,10 @@ ownership.
 # Show enabled components and config paths
 atrium components status
 
+# Add storage capacity explicitly
+sudo atrium storage volume add /srv/atrium 500G
+
 # Reconfigure a component (existing values are preserved unless flags change)
-sudo atrium components enable storage --volume /srv/atrium=500G
 sudo atrium components enable client --server http://server.example.com:7361
 sudo atrium components restart
 ```

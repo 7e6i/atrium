@@ -43,6 +43,7 @@ requires a session cookie. See `docs/glossary.md` for terminology.
 | POST | `/api/nodes/{id}/status` | Node heartbeat + status (requires `x-node-token`) |
 | POST | `/api/nodes/{id}/manifest` | Node publishes its encrypted live filesystem manifest (requires `x-node-token`) |
 | POST | `/api/nodes/{id}/desired` | Node pushes its local desired config (requires `x-node-token`) |
+| POST | `/api/nodes/{id}/storage-volumes` | Local storage component syncs its configured volumes (requires `x-node-token`) |
 | POST | `/api/nodes/upgrade`, `/api/nodes/{id}/upgrade` | Request a stable upgrade |
 | POST | `/api/nodes/{id}/edge` | Admin-only: enable/disable the read-only Edge resolver (`{enabled, bind}`) |
 | POST | `/api/nodes/{id}/command` | Queue restart (owner or admin) for the node |

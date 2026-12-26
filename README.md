@@ -45,9 +45,9 @@ On Linux, `sudo /usr/local/bin/atrium setup` offers independent components:
   sync and local UI on `http://127.0.0.1:7360`.
 - **GUI** (default on with client) — installs the Tauri desktop app/launcher;
   can also be enabled independently with `atrium components enable gui`.
-- **Storage** (default on) — encrypted blob storage sharing space with the mesh;
-  asks for a storage volume (default `~/atrium-data`) and storage capacity
-  (default 100 GiB).
+- **Storage** (default on) — encrypted blob storage sharing space with the mesh.
+  No volume or capacity is assumed during setup; after claiming the server,
+  allocate one explicitly with `sudo atrium storage volume add <path> <size>`.
 - **Server** (default off) — control plane/coordination and rqlite
   (`atrium-rqlited.service` + `atrium-server.service`). Setup presets or
   `--components server,storage` select them; first server bootstraps a mesh,
@@ -141,6 +141,8 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 
 ## Roles in the single binary
 
+- **`atrium storage volume list|add|remove`** — manage explicit storage
+  volumes after install.
 - **`atrium run`** — runs the local node stack: storage, rqlite voter,
   coordinator, control plane/UI, and optional entrypoint at
   `http://localhost:7361`. Snapshots Atrium roots into the owner's repository

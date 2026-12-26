@@ -801,9 +801,6 @@ pub(crate) fn enable_storage(args: Vec<OsString>) -> Result<()> {
                 .map(|s| parse_volume_entry(s))
                 .collect::<Result<Vec<_>>>()?
         };
-        if volumes.is_empty() {
-            bail!("at least one --volume PATH=BYTES is required to configure storage");
-        }
         let coordinator = opts
             .coordinator
             .or_else(|| existing.as_ref().map(|c| c.coordinator_url.clone()))
@@ -998,9 +995,11 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
         let data_name = "atrium-data";
         let storage_dir = home_dir().join(data_name).to_string_lossy().to_string();
         let root_name = "Atrium";
+        let bootstrap_token = random_token_hex();
         let node_config = json!({
             "control_url": format!("http://127.0.0.1:{control_port}"),
             "id": id,
+            "bootstrap_token": bootstrap_token,
             "desired": {
                 "node_id": id,
                 "owner": owner,
@@ -1038,7 +1037,18 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
             println!("Bootstrapped server config at {}", config_path.display());
         }
     }
-    let node_cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config_path)?)?;
+    let mut node_cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config_path)?)?;
+    let bootstrap_token = match node_cfg["bootstrap_token"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(token) => token.to_string(),
+        None => {
+            let token = random_token_hex();
+            if let Some(obj) = node_cfg.as_object_mut() {
+                obj.insert("bootstrap_token".into(), json!(token));
+            }
+            std::fs::write(&config_path, serde_json::to_vec_pretty(&node_cfg)?)?;
+            token
+        }
+    };
     let is_joined = !node_cfg["join_token"].as_str().unwrap_or("").trim().is_empty();
     if rqlite_join.is_none() {
         rqlite_join = node_cfg["rqlite_join"]
@@ -1119,6 +1129,7 @@ pub(crate) fn enable_server(args: Vec<OsString>) -> Result<()> {
         "ATRIUM_ZERO_TRUST=1".to_string(),
         "ATRIUM_SERVER_ROLE=1".to_string(),
         format!("ATRIUM_REPLICATION={replication}"),
+        format!("ATRIUM_BOOTSTRAP_TOKEN={bootstrap_token}"),
     ];
     let server_unit_fixed = format!(
         "[Unit]\nDescription=Atrium server\nAfter=network-online.target {rqlite_unit_name}.service\nWants=network-online.target\nRequires={rqlite_unit_name}.service\n\n{}",
@@ -1185,6 +1196,13 @@ fn find_rqlited() -> Result<String> {
         }
     }
     bail!("rqlited binary not found; install rqlite or set ATRIUM_RQLITED_BIN")
+}
+
+fn random_token_hex() -> String {
+    atrium_core::crypto::random_bytes(24)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn shell_quote_args(args: &[String]) -> String {
@@ -1654,6 +1672,190 @@ enum StorageCmd {
         #[arg(long, env = "ATRIUM_STORAGE_CONFIG")]
         config: Option<PathBuf>,
     },
+    /// Manage storage volumes in storage.json.
+    Volume {
+        #[command(subcommand)]
+        cmd: StorageVolumeCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum StorageVolumeCmd {
+    /// List configured storage volumes.
+    List {
+        #[arg(long, env = "ATRIUM_STORAGE_CONFIG")]
+        config: Option<PathBuf>,
+    },
+    /// Add a storage volume: PATH SIZE (for example /srv/atrium 500G).
+    Add {
+        path: String,
+        size: String,
+        #[arg(long, env = "ATRIUM_STORAGE_CONFIG")]
+        config: Option<PathBuf>,
+    },
+    /// Remove a configured storage volume by path.
+    Remove {
+        path: String,
+        #[arg(long, env = "ATRIUM_STORAGE_CONFIG")]
+        config: Option<PathBuf>,
+    },
+}
+
+fn load_storage_config(path: &Path) -> Result<StorageConfig> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("read storage config {} (is the storage component enabled?)", path.display()))?;
+    serde_json::from_str(&raw).context("parse storage config")
+}
+
+fn save_storage_config(path: &Path, cfg: &StorageConfig) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(cfg)?)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn sync_storage_volumes_to_control(cfg: &StorageConfig) -> Result<()> {
+    let node_path = server_config_path();
+    let node_cfg: Value = std::fs::read_to_string(&node_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(Value::Null);
+    let token = node_cfg["node_token"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or("");
+    if token.is_empty() {
+        eprintln!("note: server node token not available yet; add the volume after the server node is registered, or restart the server to resync.");
+        return Ok(());
+    }
+    let control = if !cfg.control_url.trim().is_empty() {
+        cfg.control_url.trim().trim_end_matches('/').to_string()
+    } else {
+        let node_control = node_cfg["control_url"]
+            .as_str()
+            .map(str::trim)
+            .unwrap_or("");
+        if !node_control.is_empty() {
+            node_control.trim_end_matches('/').to_string()
+        } else {
+            derive_control_url(&cfg.coordinator_url)
+        }
+    };
+    if control.is_empty() {
+        eprintln!("warning: control URL is empty; storage volumes were not synced to the mesh.");
+        return Ok(());
+    }
+    let node_id = node_cfg["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(cfg.id.trim());
+    let volumes: Vec<Value> = cfg
+        .volumes
+        .iter()
+        .map(|v| json!({"path": v.path, "quota_bytes": v.quota_bytes.unwrap_or(0)}))
+        .collect();
+    let url = format!("{control}/api/nodes/{node_id}/storage-volumes");
+    match ureq::post(&url)
+        .set("x-node-token", token)
+        .timeout(std::time::Duration::from_secs(10))
+        .send_json(json!({"storage_volumes": volumes}))
+    {
+        Ok(_) => {}
+        Err(ureq::Error::Status(code, resp)) => {
+            eprintln!("warning: control plane rejected storage volume sync ({code}): {}", resp.into_string().unwrap_or_default());
+        }
+        Err(err) => eprintln!("warning: could not sync storage volumes to control plane: {err}"),
+    }
+    Ok(())
+}
+
+fn apply_storage_volume_change(path: &Path, cfg: &StorageConfig) -> Result<()> {
+    save_storage_config(path, cfg)?;
+    sync_storage_volumes_to_control(cfg)?;
+    if restart_system_unit("atrium-storage")? {
+        println!("Restarted atrium-storage.service.");
+    } else {
+        println!("Restart atrium-storage.service to apply the volume change.");
+    }
+    Ok(())
+}
+
+fn normalize_volume_path_arg(raw: &str) -> Result<String> {
+    let expanded = expand_tilde(raw.trim());
+    let value = expanded.to_string_lossy().trim_end_matches('/').to_string();
+    if value.is_empty() {
+        bail!("storage volume path is required");
+    }
+    Ok(value)
+}
+
+fn run_storage_volume(cmd: StorageVolumeCmd) -> Result<()> {
+    match cmd {
+        StorageVolumeCmd::List { config } => {
+            let path = config.unwrap_or_else(storage_config_path);
+            let cfg = load_storage_config(&path)?;
+            if cfg.volumes.is_empty() {
+                println!("No storage volumes configured.");
+            } else {
+                for v in &cfg.volumes {
+                    println!(
+                        "{}\t{}",
+                        v.path,
+                        v.quota_bytes
+                            .map(|b| format!("{b} bytes"))
+                            .unwrap_or_else(|| "unlimited".to_string())
+                    );
+                }
+            }
+            Ok(())
+        }
+        StorageVolumeCmd::Add { path, size, config } => {
+            require_service_admin("storage volume add")?;
+            let config_path = config.unwrap_or_else(storage_config_path);
+            let mut cfg = load_storage_config(&config_path)?;
+            let volume_path = normalize_volume_path_arg(&path)?;
+            let quota = parse_size(&size)?;
+            if quota == 0 {
+                bail!("storage capacity must be greater than zero");
+            }
+            if cfg
+                .volumes
+                .iter()
+                .any(|v| normalize_volume_path_arg(&v.path).ok().as_deref() == Some(volume_path.as_str()))
+            {
+                bail!("storage volume '{}' is already configured", volume_path);
+            }
+            cfg.volumes.push(VolumeEntry {
+                path: volume_path.clone(),
+                quota_bytes: Some(quota),
+            });
+            apply_storage_volume_change(&config_path, &cfg)?;
+            println!("Added storage volume {volume_path} ({quota} bytes).");
+            Ok(())
+        }
+        StorageVolumeCmd::Remove { path, config } => {
+            require_service_admin("storage volume remove")?;
+            let config_path = config.unwrap_or_else(storage_config_path);
+            let mut cfg = load_storage_config(&config_path)?;
+            let volume_path = normalize_volume_path_arg(&path)?;
+            let before = cfg.volumes.len();
+            cfg.volumes.retain(|v| {
+                normalize_volume_path_arg(&v.path)
+                    .map(|p| p != volume_path)
+                    .unwrap_or(true)
+            });
+            if cfg.volumes.len() == before {
+                bail!("storage volume '{}' is not configured", volume_path);
+            }
+            apply_storage_volume_change(&config_path, &cfg)?;
+            println!("Removed storage volume {volume_path}.");
+            Ok(())
+        }
+    }
 }
 
 pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
@@ -1662,6 +1864,7 @@ pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
     argv.extend(args);
     let cli = StorageCli::parse_from(argv);
     match cli.cmd {
+        StorageCmd::Volume { cmd } => run_storage_volume(cmd),
         StorageCmd::Run { config } => {
             let path = config.unwrap_or_else(|| storage_config_path());
             let cfg: StorageConfig = serde_json::from_str(
@@ -1741,7 +1944,9 @@ pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
                 None,
                 heartbeat_status,
             );
-            if !coord.is_empty() {
+            if cfg.volumes.is_empty() {
+                println!("atrium storage '{}' has no volumes configured; register a volume with: sudo atrium storage volume add <path> <size>", cfg.id);
+            } else if !coord.is_empty() {
                 let register_client = client.clone();
                 let coord_task = coord.clone();
                 tokio::spawn(async move {

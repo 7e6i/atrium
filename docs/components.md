@@ -58,11 +58,16 @@ Shares disk space with the mesh as an encrypted blob store.
 
 - Stores opaque encrypted repository objects; it never holds the data key or
   plaintext files.
-- Registers its advertised URL and location with the mesh coordinator.
-- Uses a local directory and a configured **storage capacity**; uploads that
-  would exceed that capacity are rejected.
-- Configuration: `~/.config/atrium/storage.json`; data defaults to
-  `~/atrium-data` with 100 GiB capacity.
+- Starts idle with no volumes configured; it does not assume a path or
+  capacity and does not register with the coordinator until a volume exists.
+- Volumes and their **storage capacity** are allocated explicitly after the
+  server is claimed; uploads beyond a volume's capacity are rejected.
+- Add/list/remove volumes with
+  `sudo atrium storage volume add <path> <size>` (for example
+  `sudo atrium storage volume add /srv/atrium 500G`),
+  `sudo atrium storage volume list`, and
+  `sudo atrium storage volume remove <path>`.
+- Configuration: `~/.config/atrium/storage.json`.
 - Service: `atrium-storage.service`; listens on port `7363` by default.
 
 Enable `storage` on any machine that should contribute disk space — for a

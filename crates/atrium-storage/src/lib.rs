@@ -92,6 +92,7 @@ pub(crate) enum NodeError {
     NotFound,
     Forbidden(String),
     TooLarge(u64),
+    NoStorage,
     QuotaExceeded {
         needed: u64,
         available: u64,
@@ -109,6 +110,10 @@ impl IntoResponse for NodeError {
             NodeError::TooLarge(limit) => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("object exceeds the {limit} byte limit"),
+            ),
+            NodeError::NoStorage => (
+                StatusCode::INSUFFICIENT_STORAGE,
+                "no storage volumes configured".to_string(),
             ),
             NodeError::QuotaExceeded {
                 needed,
@@ -244,9 +249,6 @@ fn parse_volume(spec: &str) -> Result<(PathBuf, Option<u64>)> {
 /// Build the full node router. Tests use this directly; `run_with_args` uses it
 /// after parsing the CLI.
 pub fn app(config: &NodeConfig) -> Result<Router> {
-    if config.volumes.is_empty() {
-        bail!("a node needs at least one storage volume");
-    }
     let mut volumes: Vec<Volume> = Vec::new();
     for (path, quota) in &config.volumes {
         fs::create_dir_all(path).with_context(|| format!("create volume {}", path.display()))?;

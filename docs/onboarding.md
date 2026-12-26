@@ -27,11 +27,13 @@ Storage are yes, Client/GUI are no). You can also be explicit:
 sudo /usr/local/bin/atrium setup --preset server
 ```
 
-No owner is needed for a server install. `atrium setup` writes configs as the
-invoking user (via `SUDO_USER`) and installs systemd units in
-`/etc/systemd/system`. Direct component commands also require sudo and fail
-cleanly if run without it. When the components finish starting, the admin UI
-is reachable at `http://<server-host>:7361`.
+No owner is needed for a server install. Storage installs with no volumes
+configured; after you claim the server node from a client, add capacity
+explicitly (for example `sudo atrium storage volume add /srv/atrium 500G`).
+`atrium setup` writes configs as the invoking user (via `SUDO_USER`) and
+installs systemd units in `/etc/systemd/system`. Direct component commands also
+require sudo and fail cleanly if run without it. When the components finish
+starting, the admin UI is reachable at `http://<server-host>:7361`.
 
 To add another server to an existing mesh, use the **Add server** dialog in the
 Server tab. It mints a short-lived single-server enrollment token bound to your

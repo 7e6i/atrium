@@ -196,6 +196,9 @@ async fn create_repo(
             "repository creation requires ?create=true".into(),
         ));
     }
+    if volumes_snapshot(&state).is_empty() {
+        return Err(NodeError::NoStorage);
+    }
     let dirs: Vec<PathBuf> = volumes_snapshot(&state)
         .iter()
         .map(|v| repo_of(v, &repo))
@@ -588,6 +591,10 @@ async fn store(
     declared: Option<u64>,
     body: Body,
 ) -> Result<Response, NodeError> {
+    if state.volumes.lock().unwrap().is_empty() {
+        drain_body(body).await;
+        return Err(NodeError::NoStorage);
+    }
     enum Choice {
         Store(usize, PathBuf),
         Full(NodeError),
