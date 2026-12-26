@@ -90,32 +90,8 @@ fn target_user_name() -> String {
         .unwrap_or_else(|| "atrium".to_string())
 }
 
-#[cfg(unix)]
-fn passwd_home(user: &str) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string("/etc/passwd").ok()?;
-    for line in raw.lines() {
-        let mut fields = line.split(':');
-        if fields.next() == Some(user) {
-            let home = fields.nth(4)?;
-            if !home.is_empty() {
-                return Some(PathBuf::from(home));
-            }
-        }
-    }
-    None
-}
-
 pub(crate) fn home_dir() -> PathBuf {
-    #[cfg(unix)]
-    if let Some(user) = sudo_target_user() {
-        if let Some(home) = passwd_home(&user) {
-            return home;
-        }
-    }
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    atrium_server::preferences::home_dir()
 }
 
 pub(crate) fn system_bin_dir() -> PathBuf {
@@ -137,7 +113,7 @@ pub(crate) fn system_bin_dir() -> PathBuf {
     }
 }
 
-fn fix_target_ownership(paths: &[PathBuf]) {
+pub(crate) fn fix_target_ownership(paths: &[PathBuf]) {
     #[cfg(unix)]
     {
         if !is_root() {
@@ -1234,10 +1210,6 @@ fn gui_asset_name() -> &'static str {
     }
 }
 
-fn gui_channel_base() -> &'static str {
-    "https://github.com/7e6i/atrium/releases/latest/download"
-}
-
 fn gui_install_target() -> PathBuf {
     if cfg!(target_os = "windows") {
         if let Ok(pd) = std::env::var("ProgramData") {
@@ -1268,46 +1240,107 @@ fn download_bytes(url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn download_gui_binary(force: bool) -> Result<()> {
-    let target = gui_install_target();
-    if cfg!(target_os = "macos") {
-        if target.is_dir() && !force {
-            return Ok(());
-        }
-        install_gui_macos(&target)?;
-        return Ok(());
-    }
-    if target.is_file() && !force {
-        return Ok(());
-    }
-    if let Ok(src) = std::env::var("ATRIUM_DESKTOP_BINARY") {
-        if !src.trim().is_empty() && Path::new(src.trim()).is_file() {
-            install_file(src.trim(), &target)?;
-            return Ok(());
-        }
-    }
-    let url = format!("{}/{}", gui_channel_base(), gui_asset_name());
-    let bytes = download_bytes(&url)?;
+fn write_gui_file(target: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = target.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, &bytes)?;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "atrium-gui".into());
+    let tmp = target
+        .parent()
+        .map(|p| p.join(format!("{name}.tmp-{}", std::process::id())))
+        .unwrap_or_else(|| PathBuf::from(format!("{name}.tmp-{}", std::process::id())));
+    std::fs::write(&tmp, bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(&tmp, &target)?;
+    #[cfg(windows)]
+    {
+        if target.exists() {
+            let old = target.with_extension("old.exe");
+            if old.exists() {
+                let _ = std::fs::remove_file(&old);
+            }
+            if std::fs::rename(target, &old).is_ok() {
+                if let Err(err) = std::fs::rename(&tmp, target) {
+                    let _ = std::fs::rename(&old, target);
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(err.into());
+                }
+                return Ok(());
+            }
+        }
+    }
+    std::fs::rename(&tmp, target).with_context(|| format!("replace {}", target.display()))?;
     Ok(())
 }
 
+fn install_gui_download(target: &Path, url: &str) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        return install_gui_macos(target, url);
+    }
+    if let Ok(src) = std::env::var("ATRIUM_DESKTOP_BINARY") {
+        if !src.trim().is_empty() && Path::new(src.trim()).is_file() {
+            return install_file(src.trim(), target);
+        }
+    }
+    let bytes = download_bytes(url)?;
+    write_gui_file(target, &bytes)
+}
+
+fn download_gui_binary_with(
+    force: bool,
+    repo: &str,
+    channel: &str,
+    version: Option<&str>,
+) -> Result<()> {
+    let target = gui_install_target();
+    if target.is_file() && !force {
+        return Ok(());
+    }
+    if cfg!(target_os = "macos") && target.is_dir() && !force {
+        return Ok(());
+    }
+    let url = format!(
+        "{}/{}",
+        atrium_server::version::release_asset_base(repo, channel, version),
+        gui_asset_name()
+    );
+    install_gui_download(&target, &url)
+}
+
+fn download_gui_binary(force: bool) -> Result<()> {
+    let channel = atrium_server::preferences::preferred_channel();
+    download_gui_binary_with(force, atrium_server::version::DEFAULT_REPO, &channel, None)
+}
+
+/// Update the installed desktop app alongside the core binary when the GUI
+/// component is enabled. Called by `atrium upgrade` (including elevated
+/// updates started from the GUI).
+pub(crate) fn update_gui_component(
+    repo: &str,
+    channel: &str,
+    version: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let c = load_components();
+    if !c.gui {
+        return Ok(None);
+    }
+    let target = gui_install_target();
+    download_gui_binary_with(true, repo, channel, version)?;
+    fix_target_ownership(&[target.clone()]);
+    Ok(Some(target))
+}
+
 #[cfg(target_os = "macos")]
-fn install_gui_macos(target: &Path) -> Result<()> {
-    let url = format!("{}/{}", gui_channel_base(), gui_asset_name());
+fn install_gui_macos(target: &Path, url: &str) -> Result<()> {
     let dmg = std::env::temp_dir().join(format!("atrium-gui-{}.dmg", std::process::id()));
     let mount = std::env::temp_dir().join(format!("atrium-dmg-{}", std::process::id()));
-    let bytes = download_bytes(&url)?;
+    let bytes = download_bytes(url)?;
     std::fs::write(&dmg, &bytes)?;
     std::fs::create_dir_all(&mount)?;
     let attach = Command::new("hdiutil")
@@ -1358,7 +1391,7 @@ fn install_gui_macos(target: &Path) -> Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn install_gui_macos(_target: &Path) -> Result<()> {
+fn install_gui_macos(_target: &Path, _url: &str) -> Result<()> {
     Ok(())
 }
 
@@ -1944,7 +1977,11 @@ pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
             );
             if cfg.volumes.is_empty() {
                 println!("atrium storage '{}' has no volumes configured; register a volume with: sudo atrium storage volume add <path> <size>", cfg.id);
-            } else if !coord.is_empty() {
+            }
+            // Keep the storage component registered even with zero volumes so
+            // it stays visible/online; writes fail cleanly until a volume is
+            // added instead of the component looking missing.
+            if !coord.is_empty() {
                 let register_client = client.clone();
                 let coord_task = coord.clone();
                 tokio::spawn(async move {

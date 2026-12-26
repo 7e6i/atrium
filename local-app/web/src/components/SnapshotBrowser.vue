@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, repoFileUrl, repoTreeFileUrl, uploadRepoTreeFile } from '../api'
 import { formatBytes } from '../format'
 import {
@@ -60,15 +60,25 @@ type TreeNode = {
   manifest_updated_at?: number | null
 }
 
+type ClientRoot = {
+  name: string
+  path: string
+  exists?: boolean
+}
+
 const snapshots = ref<Snapshot[]>([])
 const loading = ref(false)
 const error = ref('')
 const locked = ref(false)
-const setupNodes = ref<any[]>([])
-const setupNodesLoaded = ref(false)
+const roots = ref<ClientRoot[]>([])
+const rootsLoaded = ref(false)
+const rootsAvailable = ref(true)
+const rootSuggested = ref('~/Atrium')
 const rootOpen = ref(false)
-const rootNodeId = ref('')
+const rootNewOpen = ref(false)
 const rootPath = ref('')
+const rootInput = ref<HTMLInputElement | null>(null)
+const rootRemoveBusy = ref('')
 const rootError = ref('')
 const rootBusy = ref(false)
 const rootNotice = ref('')
@@ -92,6 +102,7 @@ const sizeFilter = ref<SizeFilter>('any')
 const sortField = ref<SortField>('kind')
 const sortDir = ref<SortDir>('asc')
 const uploadInput = ref<HTMLInputElement | null>(null)
+const uploadFolderInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const uploadStatus = ref('')
 const uploadError = ref('')
@@ -171,6 +182,9 @@ const uploadButtonTitle = computed(
   () => uploadDisabledReason.value || `Upload files to ${currentFolderLabel.value}`,
 )
 const uploadButtonLabel = computed(() => (uploading.value ? 'Uploading…' : 'Upload files'))
+const uploadFolderButtonTitle = computed(
+  () => uploadDisabledReason.value || `Upload a folder to ${currentFolderLabel.value}`,
+)
 
 function directChildren(tree: Entry[], parent: string): Entry[] {
   const prefix = parent ? `${parent}/` : ''
@@ -258,110 +272,106 @@ function markLocked() {
   clearTreeCache(props.owner)
 }
 
-function rootsOf(desired: any): string[] {
-  const out: string[] = []
-  const root = String(desired?.atrium_root || '').trim()
-  if (root) out.push(root)
-  for (const item of desired?.atrium_roots || []) {
-    const value = String(item || '').trim()
-    if (value && !out.includes(value)) out.push(value)
+const hasAnyRoot = computed(() => roots.value.length > 0)
+
+function showRootNotice(message: string) {
+  rootNotice.value = message
+  if (window.setTimeout) {
+    window.clearTimeout(rootNoticeTimer)
+    rootNoticeTimer = window.setTimeout(() => {
+      rootNotice.value = ''
+    }, 8000)
   }
-  return out
 }
 
-function suggestedRoot(node: any): string {
-  const suggested = String(node?.desired?.default_atrium_root || '').trim()
-  return suggested || '~/Atrium'
-}
-
-const ownNodes = computed(() =>
-  setupNodes.value.filter(
-    (node: any) =>
-      node.desired?.owner === props.owner && node.desired?.enabled !== false,
-  ),
-)
-const hasAnyRoot = computed(() =>
-  ownNodes.value.some((node: any) => rootsOf(node.desired).length > 0),
-)
-const rootNode = computed(
-  () => ownNodes.value.find((node: any) => node.id === rootNodeId.value) || null,
-)
-
-async function loadSetupNodes() {
+async function loadRoots() {
   try {
-    setupNodes.value = (await api.nodes()).nodes || []
+    const res = await api.clientRoots()
+    roots.value = res?.roots || []
+    rootSuggested.value = String(res?.suggested_path || '~/Atrium')
+    rootsAvailable.value = true
   } catch {
-    // setup controls are optional until nodes can be loaded
+    rootsAvailable.value = false
   } finally {
-    setupNodesLoaded.value = true
-  }
-  if (!rootNode.value) {
-    rootNodeId.value = ownNodes.value[0]?.id || ''
-  }
-  if (!rootPath.value && rootNode.value) {
-    rootPath.value = suggestedRoot(rootNode.value)
+    rootsLoaded.value = true
   }
 }
 
-function onRootNodeChange() {
-  rootPath.value = rootNode.value ? suggestedRoot(rootNode.value) : ''
-}
-
-function openRootSetup() {
+function openRootManager() {
   rootError.value = ''
   rootNotice.value = ''
-  if (!rootNodeId.value) rootNodeId.value = ownNodes.value[0]?.id || ''
-  if (!rootNode.value) rootNodeId.value = ownNodes.value[0]?.id || ''
-  rootPath.value = rootNode.value ? suggestedRoot(rootNode.value) : '~/Atrium'
+  rootNewOpen.value = false
+  rootPath.value = ''
   rootOpen.value = true
+  void loadRoots()
+}
+
+function startNewRoot() {
+  rootError.value = ''
+  rootNewOpen.value = true
+  rootPath.value = ''
+  void nextTick(() => rootInput.value?.focus())
+}
+
+function closeRootManager() {
+  rootOpen.value = false
+  rootNewOpen.value = false
+  rootPath.value = ''
+  rootError.value = ''
+}
+
+function onRootModalKeydown(event: KeyboardEvent) {
+  if (!rootOpen.value || event.key !== 'Escape') return
+  event.preventDefault()
+  closeRootManager()
 }
 
 async function saveRoot() {
   rootError.value = ''
   rootNotice.value = ''
-  const node = rootNode.value
-  const path = rootPath.value.trim()
-  if (!node) {
-    rootError.value = 'No enabled node owned by you is available.'
+  if (!rootNewOpen.value && rootOpen.value) {
+    closeRootManager()
     return
   }
+  const path = rootPath.value.trim()
   if (!path) {
     rootError.value = 'Enter a folder path for your Atrium.'
     return
   }
-  const roots = rootsOf(node.desired)
-  if (roots.includes(path)) {
-    rootError.value = 'That folder is already an Atrium root on this node.'
-    return
-  }
   rootBusy.value = true
   try {
-    const desired: any = { ...(node.desired || {}) }
-    if (roots.length === 0) {
-      desired.atrium_root = path
-      desired.atrium_roots = []
-    } else {
-      const extras = Array.isArray(desired.atrium_roots)
-        ? desired.atrium_roots.map((r: any) => String(r).trim()).filter(Boolean)
-        : []
-      desired.atrium_roots = [...extras, path]
-    }
-    await api.updateNode(node.id, desired)
-    rootOpen.value = false
+    const res = await api.addClientRoot({ path })
+    roots.value = res?.roots || []
+    rootSuggested.value = String(res?.suggested_path || rootSuggested.value)
+    rootsAvailable.value = true
+    rootsLoaded.value = true
+    rootNewOpen.value = false
     rootPath.value = ''
-    await loadSetupNodes()
     await loadSnapshots()
-    rootNotice.value = `${path} is now an Atrium root on ${node.name || node.id}. Files there will appear after the next backup.`
-    if (window.setTimeout) {
-      window.clearTimeout(rootNoticeTimer)
-      rootNoticeTimer = window.setTimeout(() => {
-        rootNotice.value = ''
-      }, 8000)
-    }
+    showRootNotice(
+      `${path} is now an Atrium root. Files in it are shown here and backed up when storage is available.`,
+    )
   } catch (err: any) {
     rootError.value = err?.message || 'Could not save the Atrium root.'
   } finally {
     rootBusy.value = false
+  }
+}
+
+async function removeRoot(root: ClientRoot) {
+  rootError.value = ''
+  rootNotice.value = ''
+  rootRemoveBusy.value = root.path
+  try {
+    const res = await api.removeClientRoot(root.path)
+    roots.value = res?.roots || []
+    rootSuggested.value = String(res?.suggested_path || rootSuggested.value)
+    await loadSnapshots()
+    showRootNotice(`Removed ${root.path} from Atrium roots. Files on disk were not deleted.`)
+  } catch (err: any) {
+    rootError.value = err?.message || 'Could not remove the Atrium root.'
+  } finally {
+    rootRemoveBusy.value = ''
   }
 }
 
@@ -637,6 +647,25 @@ async function onUploadPicked(event: Event) {
   )
 }
 
+function pickUploadFolder() {
+  if (uploading.value || loading.value || locked.value) return
+  uploadError.value = ''
+  clearUploadNotice()
+  uploadFolderInput.value?.click()
+}
+
+async function onUploadFolderPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const picked = input.files ? Array.from(input.files) : []
+  input.value = ''
+  if (!picked.length) return
+  const items = picked.map((file) => {
+    const relativePath = String((file as any).webkitRelativePath || file.name).replace(/\\/g, '/')
+    return { file, relativePath }
+  })
+  await uploadFiles(items, currentPath.value)
+}
+
 function hasFileDrag(event: DragEvent): boolean {
   if (!props.latestOnly || locked.value) return false
   const types = event.dataTransfer?.types
@@ -854,7 +883,7 @@ watch(
     rootNotice.value = ''
     uploadError.value = ''
     clearUploadNotice()
-    if (props.latestOnly) void loadSetupNodes()
+    if (props.latestOnly) void loadRoots()
     void loadSnapshots()
   },
   { immediate: true },
@@ -891,10 +920,11 @@ function onVisibility() {
 
 onMounted(() => {
   if (!props.latestOnly) return
-  void loadSetupNodes()
+  void loadRoots()
   pollTimer = setInterval(pollTree, 2000)
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('focus', onVisibility)
+  window.addEventListener('keydown', onRootModalKeydown)
 })
 
 onUnmounted(() => {
@@ -903,6 +933,7 @@ onUnmounted(() => {
   if (uploadNoticeTimer) window.clearTimeout(uploadNoticeTimer)
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('focus', onVisibility)
+  window.removeEventListener('keydown', onRootModalKeydown)
 })
 </script>
 
@@ -945,7 +976,19 @@ onUnmounted(() => {
         class="upload-input"
         type="file"
         multiple
+        tabindex="-1"
+        aria-hidden="true"
         @change="onUploadPicked"
+      />
+      <input
+        ref="uploadFolderInput"
+        class="upload-input"
+        type="file"
+        webkitdirectory
+        multiple
+        tabindex="-1"
+        aria-hidden="true"
+        @change="onUploadFolderPicked"
       />
       <div v-if="latestOnly && (uploading || uploadError || uploadStatus)" class="upload-feedback">
         <div v-if="uploading" class="upload-progress">
@@ -964,29 +1007,25 @@ onUnmounted(() => {
         <div v-else-if="uploadStatus" class="banner ok">{{ uploadStatus }}</div>
       </div>
       <div
-        v-if="latestOnly && setupNodesLoaded && !hasAnyRoot && empty && entries.length === 0"
+        v-if="
+          latestOnly &&
+          rootsAvailable &&
+          rootsLoaded &&
+          !hasAnyRoot &&
+          entries.length === 0 &&
+          !loading &&
+          !entriesError
+        "
         class="card setup-root-card"
       >
         <h2 class="card-title">Set up your Atrium</h2>
         <p class="card-desc">
-          Pick where your Atrium files should live on one of your nodes. The folder is created
-          if it doesn't exist; files placed there sync to the mesh and appear here after the
-          first backup.
+          Choose a folder on this computer for your Atrium. The folder is created if it doesn't
+          exist; files in it appear here and are backed up when storage is available.
         </p>
         <div v-if="rootError" class="banner bad">{{ rootError }}</div>
-        <div v-if="ownNodes.length === 0" class="hint">
-          No enabled nodes owned by you yet. Add a node first, then set up its Atrium root.
-        </div>
-        <form v-else @submit.prevent="saveRoot">
+        <form @submit.prevent="saveRoot">
           <div class="form-grid">
-            <div v-if="ownNodes.length > 1" class="field">
-              <label for="atrium-setup-node">Node</label>
-              <select id="atrium-setup-node" v-model="rootNodeId" @change="onRootNodeChange">
-                <option v-for="node in ownNodes" :key="node.id" :value="node.id">
-                  {{ node.name || node.id }}
-                </option>
-              </select>
-            </div>
             <div class="field span-2">
               <label for="atrium-setup-root">Atrium folder</label>
               <input
@@ -994,12 +1033,12 @@ onUnmounted(() => {
                 v-model.trim="rootPath"
                 type="text"
                 spellcheck="false"
-                :placeholder="rootNode ? suggestedRoot(rootNode) : '~/Atrium'"
+                :placeholder="rootSuggested"
                 required
               />
-              <span class="hint" v-if="rootNode">
-                Default on this node: <code>{{ suggestedRoot(rootNode) }}</code>. You can point it
-                at any folder where you want your files stored.
+              <span class="hint">
+                Suggested: <code>{{ rootSuggested }}</code>. You can point it at any folder on this
+                computer.
               </span>
             </div>
           </div>
@@ -1016,6 +1055,15 @@ onUnmounted(() => {
             @click="pickUploadFiles"
           >
             {{ uploadButtonLabel }}
+          </button>
+          <button
+            class="btn"
+            type="button"
+            :disabled="uploading || loading"
+            :title="uploadFolderButtonTitle"
+            @click="pickUploadFolder"
+          >
+            Upload folder
           </button>
           <span class="hint">
             Or upload files straight to the pool; they stay cloud-only until a node restores them.
@@ -1041,10 +1089,19 @@ onUnmounted(() => {
           <button
             class="btn"
             type="button"
-            :disabled="loading || uploading"
-            @click="openRootSetup"
+            :disabled="uploading || loading"
+            :title="uploadFolderButtonTitle"
+            @click="pickUploadFolder"
           >
-            New Atrium root
+            Upload folder
+          </button>
+          <button
+            class="btn"
+            type="button"
+            :disabled="loading || uploading"
+            @click="openRootManager"
+          >
+            Manage Atrium roots
           </button>
           <button
             class="btn"
@@ -1080,7 +1137,6 @@ onUnmounted(() => {
             </template>
           </div>
           <div class="atrium-meta">
-            <span>all nodes</span>
             <button
               class="btn btn-primary btn-xs"
               type="button"
@@ -1091,12 +1147,21 @@ onUnmounted(() => {
               {{ uploadButtonLabel }}
             </button>
             <button
+              class="btn btn-xs"
+              type="button"
+              :disabled="uploading || loading"
+              :title="uploadFolderButtonTitle"
+              @click="pickUploadFolder"
+            >
+              Upload folder
+            </button>
+            <button
               class="link-btn"
               type="button"
               :disabled="loading || fullTreeBusy || uploading"
-              @click="openRootSetup"
+              @click="openRootManager"
             >
-              New Atrium root
+              Manage Atrium roots
             </button>
             <button
               class="link-btn"
@@ -1422,49 +1487,74 @@ onUnmounted(() => {
       </template>
     </template>
 
-    <div v-if="latestOnly && rootOpen" class="modal-backdrop" @click.self="rootOpen = false">
+    <div v-if="latestOnly && rootOpen" class="modal-backdrop" @click.self="closeRootManager">
       <div class="modal">
-        <div class="modal-head">
-          <h2 class="card-title">New Atrium root</h2>
-          <button class="btn" type="button" @click="rootOpen = false">Close</button>
-        </div>
-        <div class="modal-body">
-          <div v-if="rootError" class="banner bad">{{ rootError }}</div>
-          <div v-if="ownNodes.length === 0" class="hint">No enabled nodes owned by you yet.</div>
-          <form v-else @submit.prevent="saveRoot">
-            <div class="form-grid">
-              <div v-if="ownNodes.length > 1" class="field">
-                <label for="atrium-new-node">Node</label>
-                <select id="atrium-new-node" v-model="rootNodeId" @change="onRootNodeChange">
-                  <option v-for="node in ownNodes" :key="node.id" :value="node.id">
-                    {{ node.name || node.id }}
-                  </option>
-                </select>
-              </div>
-              <div class="field span-2">
-                <label for="atrium-new-root">Atrium folder</label>
-                <input
-                  id="atrium-new-root"
-                  v-model.trim="rootPath"
-                  type="text"
-                  spellcheck="false"
-                  :placeholder="rootNode ? suggestedRoot(rootNode) : '~/Atrium'"
-                  required
-                />
-                <span class="hint" v-if="rootNode">
-                  Default on this node: <code>{{ suggestedRoot(rootNode) }}</code>; use any folder
-                  you want your files stored in.
-                </span>
+        <form class="modal-form" @submit.prevent="saveRoot">
+          <div class="modal-head">
+            <h2 class="card-title">Atrium roots</h2>
+            <button class="btn" type="button" @click="startNewRoot">New Root</button>
+          </div>
+          <div class="modal-body">
+            <div v-if="rootError" class="banner bad">{{ rootError }}</div>
+            <div v-if="rootNewOpen" class="field">
+              <label for="atrium-new-root">New root folder</label>
+              <input
+                id="atrium-new-root"
+                ref="rootInput"
+                v-model.trim="rootPath"
+                type="text"
+                spellcheck="false"
+                :placeholder="rootSuggested"
+                required
+              />
+              <span class="hint">
+                The folder is created if it doesn't exist. Files inside are backed up from this
+                client when storage is available; existing files are never changed.
+              </span>
+            </div>
+            <div class="atrium-roots-list">
+              <div v-if="roots.length === 0" class="hint">No Atrium roots yet.</div>
+              <div v-for="root in roots" :key="root.path" class="atrium-root-row">
+                <div class="atrium-root-info">
+                  <strong>{{ root.name }}</strong>
+                  <code>{{ root.path }}</code>
+                  <span v-if="root.exists === false" class="hint">Folder is missing</span>
+                </div>
+                <button
+                  class="btn btn-xs btn-danger"
+                  type="button"
+                  :disabled="rootBusy || rootRemoveBusy === root.path"
+                  @click="removeRoot(root)"
+                >
+                  {{ rootRemoveBusy === root.path ? 'Removing…' : 'Remove' }}
+                </button>
               </div>
             </div>
-          </form>
-        </div>
-        <div class="modal-foot">
-          <button class="btn" type="button" @click="rootOpen = false">Cancel</button>
-          <button class="btn btn-primary" type="button" :disabled="rootBusy || !rootPath || !rootNode" @click="saveRoot">
-            {{ rootBusy ? 'Saving…' : 'Add Atrium root' }}
-          </button>
-        </div>
+          </div>
+          <div class="modal-foot">
+            <span></span>
+            <div class="modal-actions">
+              <button class="btn" type="button" :disabled="rootBusy" @click="closeRootManager">
+                Cancel
+                <span class="dialog-shortcut"><span class="dialog-dot">·</span> ESC</span>
+              </button>
+              <button
+                class="btn btn-primary"
+                type="submit"
+                :disabled="rootBusy || rootRemoveBusy !== '' || (rootNewOpen && !rootPath)"
+              >
+                {{ rootBusy ? (rootNewOpen ? 'Adding…' : 'Working…') : rootNewOpen ? 'Add Root' : 'Done' }}
+                <span class="dialog-shortcut">
+                  <span class="dialog-dot">·</span>
+                  <svg class="dialog-return-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M9 4 4 8l5 4" />
+                    <path d="M4 8h6a3 3 0 0 1 3 3v1" />
+                  </svg>
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   </section>
@@ -1718,7 +1808,49 @@ onUnmounted(() => {
 }
 
 .upload-input {
-  display: none;
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.atrium-roots-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.atrium-root-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+
+.atrium-root-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.atrium-root-info code {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.atrium-root-info .hint {
+  margin: 0;
+  color: var(--warn);
+  font-size: 11px;
 }
 
 .upload-feedback {

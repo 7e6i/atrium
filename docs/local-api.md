@@ -77,13 +77,28 @@ These endpoints are served by the **client** listener (`127.0.0.1:7360`), not th
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/repos` | Repository catalog for the signed-in owner |
-| GET | `/api/repos/{owner}/tree?path=...` | Logical Atrium: newest snapshot of every root merged by the client; returns `nodes` columns and per-entry `nodes: {id: local\|synced\|cloud}` |
+| GET | `/api/repos/{owner}/tree?path=...` | Logical Atrium: newest snapshot of every root merged with local client roots; returns `nodes` columns and per-entry `nodes: {id: local\|synced\|cloud}` even when no storage volume is available |
 | GET | `/api/repos/{owner}/tree/all` (or `?recursive=1`) | Whole logical Atrium as one flat entry list for browser caching/search; `truncated: true` with no entries above the server limit so clients fall back to folder browsing |
+| GET | `/api/client/roots` | Local client Atrium roots (folders synced by this device) plus a suggested new path |
+| POST | `/api/client/roots` | Add a local Atrium root (`{"path": "..."}`); creates the folder if missing and saves it to `client.json` |
+| DELETE | `/api/client/roots` | Remove a local Atrium root (`{"path": "..."}`); files on disk are kept |
 | POST | `/api/repos/{owner}/tree/upload?path=...` | Upload raw file bytes (up to 16 MiB) into the owner's backup as cloud-only snapshot content; replaces an existing file at that path, rejects folder/parent conflicts |
 | GET | `/api/repos/{owner}/tree/file?path=...` | Download a file from the logical Atrium |
 | GET | `/api/repos/{owner}/snapshots` | Snapshot history |
 | GET | `/api/repos/{owner}/snapshots/{id}/ls?path=...` | Folder listing of one snapshot |
 | GET | `/api/repos/{owner}/snapshots/{id}/file?path=...` | Download a file from one snapshot |
+
+## Client-local installation/update endpoints
+
+Served by the client listener (`127.0.0.1:7360`):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/client/version` | Local client version/commit/channel, device id, hostname, platform and update support |
+| GET | `/api/client/update` | Check stable + dev channels and report update preference/status |
+| POST | `/api/client/update` | Start an elevated update for `{channel, version}` (pinned release tag) |
+| GET | `/api/client/update/status` | Poll update phase: `idle`, `authorizing`, `installing`, `restarting`, `failed` |
+| GET | `/api/client/preferences` / PUT | Read/save device preferences such as the release channel (`stable` or `dev`) |
 
 ## Coordinator (storage registry and placement)
 

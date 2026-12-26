@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import { theme, setTheme } from '../theme'
-import { preReleaseUpdates, setPreReleaseUpdates } from '../releaseChannel'
+import { loadReleaseChannel, preReleaseUpdates, setPreReleaseUpdates } from '../releaseChannel'
 import {
   loadProfiles,
   saveProfiles,
@@ -24,6 +24,8 @@ const passDraft = reactive({ current: '', next: '', confirm: '' })
 const profiles = ref<ConnectionProfile[]>(loadProfiles())
 const newConnection = reactive({ name: '', url: '' })
 const connectionError = ref('')
+const prefBusy = ref(false)
+const prefErr = ref('')
 const currentUrl = currentOriginUrl()
 
 function addConnection() {
@@ -53,6 +55,21 @@ function openConnection(url: string) {
 function onThemeChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
   if (value === 'light' || value === 'dark') setTheme(value)
+}
+
+async function onPreReleaseChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const next = input.checked
+  prefErr.value = ''
+  prefBusy.value = true
+  try {
+    await setPreReleaseUpdates(next)
+  } catch (err: any) {
+    input.checked = !next
+    prefErr.value = err.message || 'Could not save the update preference.'
+  } finally {
+    prefBusy.value = false
+  }
 }
 
 async function loadKey() {
@@ -94,6 +111,7 @@ async function changePassword() {
 
 onMounted(() => {
   loadKey()
+  void loadReleaseChannel()
 })
 </script>
 
@@ -122,17 +140,20 @@ onMounted(() => {
           <div>
             <h3 class="pref-title" style="margin: 0">Notify me of pre-releases</h3>
             <p class="hint" style="margin: 4px 0 0">
-              Check for and offer dev-latest builds when upgrading.
+              Check for and offer dev-latest builds when upgrading. Saved to this device's
+              configuration.
             </p>
           </div>
           <input
             id="pref-prereleases"
             type="checkbox"
             :checked="preReleaseUpdates"
+            :disabled="prefBusy"
             aria-label="Offer pre-release updates"
-            @change="setPreReleaseUpdates(($event.target as HTMLInputElement).checked)"
+            @change="onPreReleaseChange"
           />
         </div>
+        <div v-if="prefErr" class="banner bad" style="margin-top: 8px">{{ prefErr }}</div>
       </section>
 
       <section class="card">

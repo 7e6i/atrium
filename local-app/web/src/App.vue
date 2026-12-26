@@ -9,16 +9,19 @@ import MapScreen from './components/MapScreen.vue'
 import MeshScreen from './components/MeshScreen.vue'
 import PreferencesScreen from './components/PreferencesScreen.vue'
 import ServerUrlEditor from './components/ServerUrlEditor.vue'
+import UpgradeDialog from './components/UpgradeDialog.vue'
 import SnapshotBrowser from './components/SnapshotBrowser.vue'
 import { clearAllTreeCaches } from './treeCache'
 import { clearAllMeshCaches } from './meshCache'
 import { startVersionAutoRefresh } from './versionRefresh'
+import { loadReleaseChannel } from './releaseChannel'
 
 const auth = ref<any>(null)
 const booting = ref(true)
 const bootError = ref('')
 const localClient = ref<any>(null)
 const serverEditorOpen = ref(false)
+const upgradeOpen = ref(false)
 const reconnecting = ref(false)
 const view = ref<'main' | 'preferences'>('main')
 const activeTab = ref<'atrium' | 'mesh' | 'map' | 'admin' | 'components'>('atrium')
@@ -210,6 +213,7 @@ onMounted(() => {
   window.addEventListener('popstate', onPopState)
   stopVersionAutoRefresh = startVersionAutoRefresh()
   loadLocalClient()
+  void loadReleaseChannel()
 })
 onUnmounted(() => {
   window.removeEventListener('popstate', onPopState)
@@ -289,6 +293,7 @@ onMounted(loadAuth)
       :is-admin="!!auth?.is_admin"
       @navigate="onNavigate"
       @logout="onLogout"
+      @upgrade="upgradeOpen = true"
     />
     <PreferencesScreen
       v-if="view === 'preferences'"
@@ -340,4 +345,6 @@ onMounted(loadAuth)
       </div>
     </div>
   </div>
+
+  <UpgradeDialog v-if="upgradeOpen" @close="upgradeOpen = false" />
 </template>

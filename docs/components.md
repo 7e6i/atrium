@@ -58,8 +58,9 @@ Shares disk space with the mesh as an encrypted blob store.
 
 - Stores opaque encrypted repository objects; it never holds the data key or
   plaintext files.
-- Starts idle with no volumes configured; it does not assume a path or
-  capacity and does not register with the coordinator until a volume exists.
+- Starts with no volumes configured; it does not assume a path or capacity. The
+  component still runs, reports heartbeats and registers with the coordinator;
+  backups/uploads fail cleanly until a volume is added.
 - Volumes and their **storage capacity** are allocated explicitly after the
   server is claimed; uploads beyond a volume's capacity are rejected.
 - Add/list/remove volumes with
@@ -104,6 +105,9 @@ The native management/desktop app.
 - It does not run a background service.
 - Default selection follows the Client choice: enabled by default when Client
   is selected, disabled by default otherwise.
+- `atrium upgrade` updates the installed GUI app alongside the core binary when
+  the `gui` component is enabled; the GUI update dialog runs the same updater
+  through the OS native authorization dialog.
 
 ## Common layouts
 

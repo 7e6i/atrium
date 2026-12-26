@@ -200,8 +200,9 @@ in `~/.config/atrium/components.json`:
   - `sudo atrium upgrade --enable-dev` opts into pre-releases (`dev-latest`);
     `sudo atrium upgrade --disable-dev` returns to stable.
   - Plain `sudo atrium upgrade` follows the stored preference.
-  - The GUI **Preferences → Pre-release updates** checkbox makes version checks
-    and the in-app Upgrade button use `dev-latest` for that browser.
+  - The GUI **Preferences → Pre-release updates** checkbox saves the chosen
+    channel in the device's `preferences.json` (shared with the CLI) and makes
+    version checks offer both stable and dev builds.
 
 ## Implementation status / next steps
 

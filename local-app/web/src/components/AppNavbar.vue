@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api } from '../api'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { preReleaseUpdates } from '../releaseChannel'
+import {
+  availableUpdate,
+  clientUpdateInfo,
+  localVersion,
+  refreshClientUpdate,
+  refreshLocalVersion,
+} from '../updates'
 
 const props = defineProps({
   user: { type: String, required: true },
@@ -8,12 +15,12 @@ const props = defineProps({
   mesh: { type: Boolean, default: false },
   isAdmin: { type: Boolean, default: false },
 })
-const emit = defineEmits(['navigate', 'logout'])
+const emit = defineEmits(['navigate', 'logout', 'upgrade'])
 
 const menuOpen = ref(false)
 const root = ref<HTMLElement | null>(null)
-const release = ref('')
-const releaseChannel = ref('')
+let refreshTimer: number | undefined
+let stopChannelWatch: (() => void) | null = null
 
 function closeOnOutside(event: MouseEvent) {
   if (root.value && !root.value.contains(event.target as Node)) {
@@ -26,22 +33,37 @@ function go(tab: string) {
   emit('navigate', tab)
 }
 
-const releaseLabel = computed(() => {
-  if (!release.value) return ''
-  return releaseChannel.value === 'dev' ? `${release.value} dev` : release.value
+const releaseLabel = computed(() => localVersion.value?.version || '')
+const releaseChannel = computed(
+  () => localVersion.value?.channel || localVersion.value?.preferred_channel || '',
+)
+const updateAvailable = computed(
+  () => !!availableUpdate(clientUpdateInfo.value, preReleaseUpdates.value),
+)
+const chipTitle = computed(() => {
+  const found = availableUpdate(clientUpdateInfo.value, preReleaseUpdates.value)
+  if (found) return `Update available: v${found.version} (${found.channel})`
+  return `Atrium v${releaseLabel.value || '?'} (${releaseChannel.value || 'stable'} channel) — click to update`
 })
 
-onMounted(async () => {
+onMounted(() => {
   document.addEventListener('click', closeOnOutside)
-  try {
-    const info = await api.version()
-    release.value = info?.version || ''
-    releaseChannel.value = info?.channel || ''
-  } catch {
-    // The chip is informational; leave it out if the build info is unavailable.
-  }
+  void refreshLocalVersion()
+  void refreshClientUpdate()
+  stopChannelWatch = watch(preReleaseUpdates, () => {
+    void refreshLocalVersion()
+    void refreshClientUpdate()
+  })
+  refreshTimer = window.setInterval(() => {
+    void refreshLocalVersion()
+    void refreshClientUpdate()
+  }, 15 * 60 * 1000)
 })
-onUnmounted(() => document.removeEventListener('click', closeOnOutside))
+onUnmounted(() => {
+  document.removeEventListener('click', closeOnOutside)
+  if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
+  if (stopChannelWatch) stopChannelWatch()
+})
 </script>
 
 <template>
@@ -97,13 +119,19 @@ onUnmounted(() => document.removeEventListener('click', closeOnOutside))
         </nav>
       </div>
       <div ref="root" class="nav-right">
-        <span
+        <button
           v-if="releaseLabel"
           class="release-chip"
-          :title="`Release channel: ${releaseChannel || 'stable'}`"
+          :class="{ 'update-available': updateAvailable }"
+          type="button"
+          :title="chipTitle"
+          :aria-label="chipTitle"
+          @click="emit('upgrade')"
         >
-          {{ releaseLabel }}
-        </span>
+          <span v-if="updateAvailable" class="release-chip-arrow" aria-hidden="true">↑</span>
+          <span>{{ releaseLabel }}</span>
+          <span v-if="releaseChannel === 'dev'" class="release-chip-channel">dev</span>
+        </button>
         <div class="nav-user">
           <button
             class="user-button"

@@ -4,4 +4,5 @@
 
 pub mod component_heartbeat;
 pub mod guard;
+pub mod preferences;
 pub mod version;

@@ -127,6 +127,30 @@ without it. On Unix, service binaries live in `/usr/local/bin`; sudo setup uses
 `SUDO_USER` to keep configuration and data in your home directory and fix their
 ownership.
 
+## Updates
+
+The CLI and GUI share the same updater:
+
+```bash
+sudo atrium upgrade                    # follow the saved channel preference
+sudo atrium upgrade --enable-dev       # save dev channel + upgrade
+sudo atrium upgrade --disable-dev      # save stable channel + upgrade
+sudo atrium upgrade --channel stable   # one-off channel override (can switch/downgrade)
+```
+
+`atrium upgrade` replaces the system `atrium` binary and the installed desktop
+`atrium-gui` app when the GUI component is enabled, verifies the downloaded binary version,
+and restarts local services. On Linux/macOS the system binary is root-owned, so GUI updates
+use the native OS authorization dialog (`pkexec` on Linux, `osascript ... with administrator
+privileges` on macOS, UAC on Windows if needed) and invoke the same `atrium upgrade` path.
+
+The navbar version chip shows the local client version. It turns yellow with an up arrow when
+a newer build is available on the selected channels; clicking opens the update dialog with the
+current version, the latest stable version, and (when pre-releases are enabled) the latest dev
+version. The selected version is pinned to its release tag `v<version>` and installed after
+confirmation. The pre-release preference checkbox is saved to `preferences.json` (the same file
+the CLI reads), not browser localStorage.
+
 ## Changing settings later
 
 ```bash

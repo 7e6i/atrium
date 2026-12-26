@@ -67,10 +67,7 @@ impl ClientCore {
     }
 
     pub fn backup_volume(&self, volume: &VolumeConfig) -> Result<SnapshotInfo> {
-        let root = expand_tilde(&volume.path);
-        if !root.is_dir() && !root.is_file() {
-            anyhow::bail!("{} is not a directory or file", root.display());
-        }
+        let root = ensure_volume_directory(volume)?;
         let repo = self.open_or_init_repo()?;
         let mut spec = BackupSpec::root(&root, self.config.device_id.clone());
         spec.label = format!("root:{}", volume.name);
@@ -86,14 +83,15 @@ impl ClientCore {
         volume: &VolumeConfig,
         previous_fingerprint: Option<&str>,
     ) -> Result<(String, Option<SnapshotInfo>, u64, u64)> {
-        let root = expand_tilde(&volume.path);
-        if !root.is_dir() {
-            return Err(anyhow::anyhow!("{} is not a directory", root.display()));
-        }
-        let restored = self.restore_missing_volume(volume).unwrap_or_else(|err| {
-            eprintln!("warning: restore missing for {}: {err:#}", volume.path);
-            0
-        });
+        let root = ensure_volume_directory(volume)?;
+        let restored = match self.restore_missing_volume(volume) {
+            Ok(count) => count,
+            Err(err) if is_storage_unavailable(&err) => 0,
+            Err(err) => {
+                eprintln!("warning: restore missing for {}: {err:#}", volume.path);
+                0
+            }
+        };
         let files = collect_files(&root, &volume.ignore, &volume.local_only)?;
         let fingerprint = root_fingerprint(&files);
         let file_count = files.len() as u64;
@@ -197,6 +195,273 @@ impl ClientCore {
         let cached: CachedTree = serde_json::from_slice(&plain)?;
         Ok(Some(cached))
     }
+}
+
+/// Return the physical root for a configured volume and create it when it is
+/// missing. Existing files are never touched.
+pub fn ensure_volume_directory(volume: &VolumeConfig) -> Result<PathBuf> {
+    let root = expand_tilde(&volume.path);
+    if root.exists() {
+        if !root.is_dir() {
+            anyhow::bail!("{} is not a directory", root.display());
+        }
+        return Ok(root);
+    }
+    std::fs::create_dir_all(&root).with_context(|| format!("create {}", root.display()))?;
+    Ok(root)
+}
+
+/// True when an error means backups cannot currently reach storage, rather
+/// than the local files being unreadable or corrupt. The client keeps showing
+/// local files and simply retries when storage becomes available.
+pub fn is_storage_unavailable(err: &anyhow::Error) -> bool {
+    storage_unavailable_message(&format!("{err:#}"))
+}
+
+pub fn storage_unavailable_message(message: &str) -> bool {
+    let text = message.to_lowercase();
+    [
+        "no storage node",
+        "no storage volumes configured",
+        "all storage volumes are full",
+        "no repository config",
+        "no snapshots yet",
+        "could not store ",
+        "not found on any node",
+        "error sending request",
+        "connection refused",
+        "failed to connect",
+        "dns error",
+        "timed out",
+        "no route to host",
+        "connection reset",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+/// Validate a logical relative path (inside the merged Atrium view) into a
+/// safe slash-separated path. Empty string means the logical root.
+pub fn normalize_logical_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    if trimmed.contains('\0') || trimmed.contains('\\') || trimmed.contains(':') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in trimmed.split('/') {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.trim().is_empty()
+        {
+            return None;
+        }
+        parts.push(part);
+    }
+    Some(parts.join("/"))
+}
+
+fn mtime_ms(meta: Option<&std::fs::Metadata>) -> Option<i64> {
+    meta.and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .filter(|v| *v > 0)
+}
+
+fn kind_from_file_type(file_type: &std::fs::FileType) -> &'static str {
+    if file_type.is_dir() {
+        "dir"
+    } else if file_type.is_file() {
+        "file"
+    } else if file_type.is_symlink() {
+        "symlink"
+    } else {
+        "other"
+    }
+}
+
+fn entry_for_local(
+    path: String,
+    file_type: &std::fs::FileType,
+    meta: Option<&std::fs::Metadata>,
+) -> Entry {
+    let kind = kind_from_file_type(file_type);
+    Entry {
+        path,
+        kind: kind.to_string(),
+        size: if kind == "file" {
+            meta.map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        },
+        mtime: None,
+        mtime_ms: mtime_ms(meta),
+        copies: 0,
+    }
+}
+
+/// Direct children of `path` inside one local volume, filtered with the
+/// volume's ignore rules. Entry paths are names relative to `path`, matching
+/// the snapshot listing shape.
+pub fn local_entries_direct(volume: &VolumeConfig, path: &str) -> Vec<Entry> {
+    let Some(rel) = normalize_logical_path(path) else {
+        return Vec::new();
+    };
+    let root = expand_tilde(&volume.path);
+    if root.is_file() {
+        if !rel.is_empty() {
+            return Vec::new();
+        }
+        let name = root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if is_ignored_rel(&name, &volume.ignore) || is_local_only(&name, &volume.local_only) {
+            return Vec::new();
+        }
+        let Ok(meta) = std::fs::metadata(&root) else {
+            return Vec::new();
+        };
+        let ft = meta.file_type();
+        return vec![entry_for_local(name, &ft, Some(&meta))];
+    }
+    let base = if rel.is_empty() {
+        root
+    } else {
+        root.join(&rel)
+    };
+    let Ok(read_dir) = std::fs::read_dir(&base) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in read_dir.flatten() {
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let child_rel = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        if is_ignored_rel(&child_rel, &volume.ignore)
+            || is_local_only(&child_rel, &volume.local_only)
+        {
+            continue;
+        }
+        let Ok(file_type) = item.file_type() else {
+            continue;
+        };
+        let meta = item.metadata().ok();
+        out.push(entry_for_local(name, &file_type, meta.as_ref()));
+    }
+    out.sort_by(|a, b| {
+        let a_dir = a.kind == "dir";
+        let b_dir = b.kind == "dir";
+        b_dir.cmp(&a_dir).then_with(|| a.path.cmp(&b.path))
+    });
+    out
+}
+
+/// Every unignored entry below a local volume, using paths relative to the
+/// volume root (the logical Atrium root).
+pub fn local_entries_recursive(volume: &VolumeConfig) -> Vec<Entry> {
+    let root = expand_tilde(&volume.path);
+    if root.is_file() {
+        let name = root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if name.is_empty()
+            || is_ignored_rel(&name, &volume.ignore)
+            || is_local_only(&name, &volume.local_only)
+        {
+            return Vec::new();
+        }
+        let Ok(meta) = std::fs::metadata(&root) else {
+            return Vec::new();
+        };
+        let ft = meta.file_type();
+        return vec![entry_for_local(name, &ft, Some(&meta))];
+    }
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let ignores = volume.ignore.clone();
+    let local_only = volume.local_only.clone();
+    let walk_root = root.clone();
+    let walker = walkdir::WalkDir::new(&root)
+        .into_iter()
+        .filter_entry(move |e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let rel = e.path().strip_prefix(&walk_root).unwrap_or(e.path());
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            !is_ignored_rel(&rel_str, &ignores) && !is_local_only(&rel_str, &local_only)
+        });
+    let mut out = Vec::new();
+    for item in walker.flatten() {
+        if item.depth() == 0 {
+            continue;
+        }
+        let Ok(rel) = item.path().strip_prefix(&root) else {
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty()
+            || is_ignored_rel(&rel_str, &volume.ignore)
+            || is_local_only(&rel_str, &volume.local_only)
+        {
+            continue;
+        }
+        let file_type = item.file_type();
+        let meta = item.metadata().ok();
+        out.push(entry_for_local(rel_str, &file_type, meta.as_ref()));
+    }
+    out
+}
+
+/// Read a logical file from any configured local volume. Used as a fallback
+/// when storage is unavailable or for local-only entries.
+pub fn read_local_file(volumes: &[VolumeConfig], path: &str) -> Option<Vec<u8>> {
+    let rel = normalize_logical_path(path)?;
+    if rel.is_empty() {
+        return None;
+    }
+    for volume in volumes {
+        let root = expand_tilde(&volume.path);
+        if root.is_file() {
+            if let (Some(name), Some(meta)) = (
+                root.file_name().map(|n| n.to_string_lossy().to_string()),
+                std::fs::metadata(&root).ok(),
+            ) {
+                if name == rel && meta.is_file() {
+                    if let Ok(bytes) = std::fs::read(&root) {
+                        return Some(bytes);
+                    }
+                }
+            }
+            continue;
+        }
+        let target = root.join(&rel);
+        if !target.starts_with(&root) {
+            continue;
+        }
+        if let Ok(meta) = std::fs::metadata(&target) {
+            if meta.is_file() {
+                if let Ok(bytes) = std::fs::read(&target) {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    None
 }
 
 const RESTORE_MISSING_LIMIT: usize = 500;
@@ -449,6 +714,58 @@ mod tests {
             "local edit"
         );
         assert_eq!(restore_missing_from_repo(&repo, &target, &[], &[], 100).unwrap(), 0);
+    }
+
+    #[test]
+    fn local_scan_lists_files_and_respects_ignores() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Atrium");
+        std::fs::create_dir_all(root.join("Docs")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules")).unwrap();
+        std::fs::write(root.join("Docs/plan.md"), b"plan").unwrap();
+        std::fs::write(root.join("debug.log"), b"log").unwrap();
+        std::fs::write(root.join("node_modules/pkg.js"), b"js").unwrap();
+
+        let volume = VolumeConfig::new(&root.to_string_lossy());
+        let all = local_entries_recursive(&volume);
+        let paths: Vec<&str> = all.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"Docs"), "{paths:?}");
+        assert!(paths.contains(&"Docs/plan.md"), "{paths:?}");
+        assert!(paths.contains(&"empty"), "{paths:?}");
+        assert!(!paths.contains(&"debug.log"), "{paths:?}");
+        assert!(!paths.iter().any(|p| p.contains("node_modules")), "{paths:?}");
+
+        let top = local_entries_direct(&volume, "");
+        let top_paths: Vec<&str> = top.iter().map(|e| e.path.as_str()).collect();
+        assert!(top_paths.contains(&"Docs"), "{top_paths:?}");
+        assert!(!top_paths.contains(&"Docs/plan.md"), "{top_paths:?}");
+        let docs = local_entries_direct(&volume, "Docs");
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].path, "plan.md");
+        assert_eq!(
+            read_local_file(&[volume.clone()], "Docs/plan.md").unwrap(),
+            b"plan"
+        );
+        assert!(read_local_file(&[volume], "../outside").is_none());
+    }
+
+    #[test]
+    fn ensure_volume_directory_creates_missing_root_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("NewAtrium");
+        let volume = VolumeConfig::new(&root.to_string_lossy());
+        let ensured = ensure_volume_directory(&volume).unwrap();
+        assert_eq!(ensured, root);
+        assert!(root.is_dir());
+        std::fs::write(root.join("keep.txt"), b"keep").unwrap();
+        ensure_volume_directory(&volume).unwrap();
+        assert_eq!(std::fs::read(root.join("keep.txt")).unwrap(), b"keep");
+
+        let file = tmp.path().join("not-a-folder");
+        std::fs::write(&file, b"x").unwrap();
+        let file_volume = VolumeConfig::new(&file.to_string_lossy());
+        assert!(ensure_volume_directory(&file_volume).is_err());
     }
 
     #[test]

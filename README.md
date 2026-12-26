@@ -85,7 +85,7 @@ binary into `/usr/local/bin` and runs `sudo /usr/local/bin/atrium setup` for
 LaunchDaemons. Windows uses `install.ps1` and prompts UAC for `atrium.exe
 setup`.
 
-Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding. There is one installed `atrium` binary and one component set. `atrium upgrade --enable-dev` (or the **Pre-release updates** preference in the GUI) makes upgrades follow `dev-latest`; `atrium upgrade --disable-dev` returns to stable. See `docs/zero-trust.md`.
+Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding. There is one installed `atrium` binary and one component set. `sudo atrium upgrade` updates the core binary and, when installed, the desktop GUI app, then restarts local services; `--enable-dev` / `--disable-dev` switch the saved channel preference and `--channel stable|dev` overrides it for one run. The GUI version chip in the navbar turns yellow with an up arrow when an update is available; clicking it opens the update dialog (current, Stable and, when enabled, Dev versions) and runs the same updater through the OS native authorization dialog. The **Pre-release updates** preference is stored in the device configuration (`preferences.json`) so the CLI and GUI agree. See `docs/config.md`.
 
 
 Non-interactive setup accepts `sudo atrium setup --preset server|client|custom`
@@ -166,9 +166,10 @@ More testing/install/upgrade details: [`docs/testing.md`](docs/testing.md).
 - **`atrium edge`** — the optional entrypoint: a routing-only load balancer in
   front of the control plane and coordinator, in-process on each node. It
   health-checks backends discovered from rqlite.
-- **`atrium upgrade`** — replace this binary with the release for the configured
-  channel. `--enable-dev` / `--disable-dev` toggle pre-release (`dev-latest`)
-  updates; the GUI has a matching **Notify me of pre-releases** preference.
+- **`atrium upgrade`** — replace this binary and the installed desktop GUI app
+  with the release for the configured channel. `--enable-dev` /
+  `--disable-dev` toggle pre-release (`dev-latest`) updates; the GUI has a
+  matching **Notify me of pre-releases** preference saved in device config.
 
 The Vue + TypeScript frontend in `local-app/web/` builds to
 `local-app/server/static` and is embedded in the **client** crate at compile

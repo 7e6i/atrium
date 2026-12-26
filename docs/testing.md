@@ -63,7 +63,9 @@ sudo atrium upgrade
 sudo atrium upgrade --repo 7e6i/atrium
 ```
 
-`atrium --version` confirms the installed version.
+`atrium --version` confirms the installed version. `atrium upgrade` also updates
+the installed `atrium-gui` app when the GUI component is enabled; the GUI navbar
+version chip runs the same updater through the OS native authorization dialog.
 
 ## Local mesh for testing the setup flow
 

@@ -11,6 +11,7 @@ pub mod assets;
 pub mod config;
 pub mod key;
 pub mod sync;
+pub mod update;
 pub mod vault;
 
 use anyhow::{Context, Result};
@@ -313,6 +314,11 @@ pub async fn sync_all(state: &Arc<ClientApiState>) -> Vec<sync::VolumeSyncStatus
 
 async fn cmd_run(path: Option<PathBuf>, listen: Option<String>) -> Result<()> {
     let (config_path, config, core) = load_core(path)?;
+    for volume in &config.volumes {
+        if let Err(err) = sync::ensure_volume_directory(volume) {
+            eprintln!("warning: {err:#}");
+        }
+    }
     let listen = listen.unwrap_or_else(|| config.listen.clone());
     let addr: SocketAddr = listen
         .parse()
@@ -320,6 +326,7 @@ async fn cmd_run(path: Option<PathBuf>, listen: Option<String>) -> Result<()> {
     let state = Arc::new(ClientApiState::new(core).with_config_path(config_path));
     let heartbeat_state = state.clone();
     let heartbeat_config = config.clone();
+    let heartbeat_volumes = state.volumes.clone();
     atrium_server::component_heartbeat::spawn_component_heartbeat(
         config.server_url.clone(),
         config.device_id.clone(),
@@ -332,8 +339,10 @@ async fn cmd_run(path: Option<PathBuf>, listen: Option<String>) -> Result<()> {
                 .lock()
                 .map(|m| m.values().cloned().collect())
                 .unwrap_or_default();
-            let volumes: Vec<serde_json::Value> = heartbeat_config
-                .volumes
+            let volumes: Vec<serde_json::Value> = heartbeat_volumes
+                .read()
+                .map(|volumes| volumes.clone())
+                .unwrap_or_default()
                 .iter()
                 .map(|v| json!({"name": v.name, "path": v.path}))
                 .collect();

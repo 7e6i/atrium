@@ -2346,3 +2346,133 @@ details.logs,
   width: 12px;
   height: 12px;
 }
+
+/* ---------- Local installation update dialog ---------- */
+
+.release-chip {
+  appearance: none;
+  cursor: pointer;
+  gap: 4px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.release-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.release-chip.update-available {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: #fbbf24;
+  color: #fbbf24;
+}
+
+.release-chip.update-available:hover {
+  background: rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+}
+
+.release-chip-arrow {
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 800;
+}
+
+.release-chip-channel {
+  opacity: 0.72;
+  font-weight: 500;
+}
+
+.modal.update-modal {
+  width: min(480px, 100%);
+}
+
+.update-current {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 2px 0 12px;
+}
+
+.update-current-version {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.update-options {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+
+.update-option {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.update-option:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.update-option.selected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+  background: var(--accent-soft);
+}
+
+.update-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.update-option-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-option-label {
+  font-weight: 650;
+  font-size: 13px;
+}
+
+.update-option-version {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.update-target {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.update-target strong {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.update-note {
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
+.update-backdrop {
+  z-index: 80;
+}

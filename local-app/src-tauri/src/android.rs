@@ -233,7 +233,7 @@ async fn serve_client(listener: tokio::net::TcpListener, paths: Paths) {
         }
     };
     let core = ClientCore::new(config, key_id, key);
-    let state = Arc::new(ClientApiState::new(core));
+    let state = Arc::new(ClientApiState::new(core).with_config_path(paths.config));
     let _ = sync_all(&state).await;
     let sync_state = state.clone();
     tauri::async_runtime::spawn(async move {

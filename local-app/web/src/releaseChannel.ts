@@ -1,24 +1,29 @@
 import { ref } from 'vue'
+import { api } from './api.ts'
 
-const STORAGE_KEY = 'atrium.preReleaseUpdates'
+/** Device-scoped preference: follow/offer pre-release (dev) builds. */
+export const preReleaseUpdates = ref(false)
 
-function initial(): boolean {
+export async function loadReleaseChannel(): Promise<void> {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === '1'
+    const result = await api.clientPreferences()
+    preReleaseUpdates.value = result?.channel === 'dev'
   } catch {
-    return false
+    // Leave the default; the local client may be restarting.
   }
 }
 
-/** User preference: offer/install pre-release (dev-latest) builds. */
-export const preReleaseUpdates = ref(initial())
-
-export function setPreReleaseUpdates(value: boolean): void {
+export async function setPreReleaseUpdates(value: boolean): Promise<void> {
+  const previous = preReleaseUpdates.value
   preReleaseUpdates.value = value
   try {
-    window.localStorage.setItem(STORAGE_KEY, value ? '1' : '0')
-  } catch {
-    // Private browsing may reject localStorage; the in-memory preference still works.
+    const result = await api.setClientPreferences({
+      channel: value ? 'dev' : 'stable',
+    })
+    preReleaseUpdates.value = result?.channel === 'dev'
+  } catch (err) {
+    preReleaseUpdates.value = previous
+    throw err
   }
 }
 

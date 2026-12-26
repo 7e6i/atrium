@@ -42,11 +42,11 @@ pub fn normalize_channel(raw: &str) -> &'static str {
 /// Informational channel reported by a process when no preference is passed.
 pub fn runtime_channel() -> String {
     if let Ok(channel) = std::env::var("ATRIUM_CHANNEL") {
-        if normalize_channel(&channel) == DEV_CHANNEL {
-            return DEV_CHANNEL.to_string();
+        if !channel.trim().is_empty() {
+            return normalize_channel(&channel).to_string();
         }
     }
-    BUILD_CHANNEL.to_string()
+    crate::preferences::preferred_channel()
 }
 
 pub fn channel_tag(channel: &str) -> &'static str {
@@ -202,6 +202,9 @@ pub async fn check_update_channel(
                     value["latest"] = json!(latest);
                     value["update_available"] = json!(is_newer(&latest, current));
                 }
+                if let Some(commit) = release_meta(&body, "commit:") {
+                    value["commit"] = json!(commit);
+                }
                 let mut guard = CACHE.lock().unwrap_or_else(|p| p.into_inner());
                 *guard = Some((
                     cache_key.clone(),
@@ -243,6 +246,176 @@ pub async fn check_update_channel(
         ));
     }
     value
+}
+
+/// Check both release channels in parallel for the GUI update dialog.
+pub async fn check_update_channels(
+    client: &Client,
+    repo: &str,
+    current: &str,
+    preferred_channel: &str,
+) -> Value {
+    let preferred = normalize_channel(preferred_channel);
+    let (stable, dev) = tokio::join!(
+        check_update_channel(client, repo, current, BUILD_CHANNEL),
+        check_update_channel(client, repo, current, DEV_CHANNEL),
+    );
+    let platform = json!({
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "asset_available": core_asset_name().is_ok(),
+    });
+    json!({
+        "current": current,
+        "version": current,
+        "preferred_channel": preferred,
+        "platform": platform,
+        "stable": stable,
+        "dev": dev,
+    })
+}
+
+/// Platform release asset name for the core `atrium` binary.
+pub fn core_asset_name() -> Result<&'static str, String> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Ok("atrium-linux-x86_64"),
+        ("windows", "x86_64") => Ok("atrium.exe"),
+        (os, arch) => Err(format!(
+            "no prebuilt release asset for {os}/{arch}; build from source instead"
+        )),
+    }
+}
+
+/// Base URL for release assets. When a specific version is known, pin to its
+/// immutable tag (`v<version>`) instead of the moving `latest`/`dev-latest`
+/// alias so a release published mid-upgrade cannot change what gets installed.
+pub fn release_asset_base(repo: &str, channel: &str, version: Option<&str>) -> String {
+    let version = version
+        .map(|v| v.trim().trim_start_matches('v'))
+        .filter(|v| !v.is_empty());
+    if let Some(version) = version {
+        return format!(
+            "https://github.com/{repo}/releases/download/v{version}"
+        );
+    }
+    if normalize_channel(channel) == DEV_CHANNEL {
+        format!("https://github.com/{repo}/releases/download/{DEV_TAG}")
+    } else {
+        format!("https://github.com/{repo}/releases/latest/download")
+    }
+}
+
+pub fn release_asset_url_version(
+    repo: &str,
+    version: Option<&str>,
+    asset_name: &str,
+) -> String {
+    format!(
+        "{}/{}",
+        release_asset_base(repo, BUILD_CHANNEL, version),
+        asset_name
+    )
+}
+
+async fn download_bytes_to_temp(url: &str, expected_version: Option<&str>) -> Result<PathBuf, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("http client: {e}"))?;
+    let resp = client
+        .get(url)
+        .header("User-Agent", "atrium")
+        .send()
+        .await
+        .map_err(|e| format!("download {url}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("download {url}: HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("read downloaded binary: {e}"))?;
+    if bytes.is_empty() {
+        return Err("downloaded binary is empty".into());
+    }
+    let exe = current_binary_path()?;
+    let file_name = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "atrium".into());
+    let tmp_name = if cfg!(windows) {
+        format!("{file_name}.new-{}.exe", std::process::id())
+    } else {
+        format!("{file_name}.new-{}", std::process::id())
+    };
+    let tmp = exe
+        .parent()
+        .map(|p| p.join(&tmp_name))
+        .unwrap_or_else(|| PathBuf::from(&tmp_name));
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod {}: {e}", tmp.display()))?;
+    }
+    if let Some(expected) = expected_version
+        .map(|v| v.trim().trim_start_matches('v'))
+        .filter(|v| !v.is_empty())
+    {
+        let mut cmd = std::process::Command::new(&tmp);
+        cmd.arg("--version");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let output = cmd.output();
+        let got = output
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .map(|s| s.split_whitespace().last().unwrap_or("").to_string())
+            .unwrap_or_default();
+        if got != expected {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "downloaded binary version mismatch: expected {expected}, got {}",
+                if got.is_empty() { "unknown" } else { &got }
+            ));
+        }
+    }
+    Ok(tmp)
+}
+
+/// Download and replace the running binary from a release URL.
+pub async fn replace_current_binary_url(
+    url: &str,
+    expected_version: Option<&str>,
+) -> Result<PathBuf, String> {
+    let tmp = download_bytes_to_temp(url, expected_version).await?;
+    let exe = current_binary_path()?;
+    #[cfg(windows)]
+    {
+        let old = exe.with_extension("old.exe");
+        if old.exists() {
+            let _ = std::fs::remove_file(&old);
+        }
+        std::fs::rename(&exe, &old).map_err(|e| format!("rename running executable: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp, &exe) {
+            let _ = std::fs::rename(&old, &exe);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("replace {}: {e}", exe.display()));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(&tmp, &exe).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("replace {}: {e}", exe.display())
+        })?;
+    }
+    Ok(exe)
 }
 
 #[cfg(test)]
@@ -296,6 +469,22 @@ mod tests {
         let body = json!({"body": "version: 0.4.2\n\nRelease notes"});
         assert_eq!(latest_from_release(&body), Some("0.4.2".to_string()));
     }
+
+    #[test]
+    fn release_urls_pin_exact_versions() {
+        assert_eq!(
+            release_asset_base("7e6i/atrium", "stable", Some("2026.12.25.010")),
+            "https://github.com/7e6i/atrium/releases/download/v2026.12.25.010"
+        );
+        assert_eq!(
+            release_asset_base("7e6i/atrium", "dev", None),
+            "https://github.com/7e6i/atrium/releases/download/dev-latest"
+        );
+        assert_eq!(
+            release_asset_url_version("7e6i/atrium", Some("v2026.12.25.010"), "atrium-linux-x86_64"),
+            "https://github.com/7e6i/atrium/releases/download/v2026.12.25.010/atrium-linux-x86_64"
+        );
+    }
 }
 
 /// Release asset URL for this platform and channel.
@@ -327,53 +516,19 @@ pub async fn replace_current_binary_channel(
     repo: &str,
     channel: &str,
 ) -> Result<PathBuf, String> {
-    let url = release_asset_url_channel(repo, channel)?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
-    let resp = client
-        .get(&url)
-        .header("User-Agent", "atrium")
-        .send()
-        .await
-        .map_err(|e| format!("download {url}: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("download {url}: HTTP {}", resp.status()));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("read downloaded binary: {e}"))?;
-    if bytes.is_empty() {
-        return Err("downloaded binary is empty".into());
-    }
-    let exe = current_binary_path()?;
-    let tmp = exe.with_extension(format!("new-{}", std::process::id()));
-    std::fs::write(&tmp, &bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("chmod {}: {e}", tmp.display()))?;
-    }
-    #[cfg(windows)]
-    {
-        let old = exe.with_extension("old.exe");
-        if old.exists() {
-            let _ = std::fs::remove_file(&old);
-        }
-        std::fs::rename(&exe, &old).map_err(|e| format!("rename running executable: {e}"))?;
-        if let Err(e) = std::fs::rename(&tmp, &exe) {
-            let _ = std::fs::rename(&old, &exe);
-            return Err(format!("replace {}: {e}", exe.display()));
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        std::fs::rename(&tmp, &exe).map_err(|e| format!("replace {}: {e}", exe.display()))?;
-    }
-    Ok(exe)
+    let asset = core_asset_name()?;
+    let url = format!("{}/{}", release_asset_base(repo, channel, None), asset);
+    replace_current_binary_url(&url, None).await
+}
+
+/// Download and install a specific version, pinned to its release tag.
+pub async fn replace_current_binary_version(
+    repo: &str,
+    version: &str,
+) -> Result<PathBuf, String> {
+    let asset = core_asset_name()?;
+    let url = release_asset_url_version(repo, Some(version), asset);
+    replace_current_binary_url(&url, Some(version)).await
 }
 
 /// Path of the running binary, without the kernel's ` (deleted)` suffix that

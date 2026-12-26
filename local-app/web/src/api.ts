@@ -102,6 +102,23 @@ export const api = {
   logout: () => post('/api/auth/logout'),
   clientStatus: () => request('/api/client/status'),
   clientConfigure: (body: unknown) => post('/api/client/configure', body),
+  clientVersion: () => request('/api/client/version'),
+  clientUpdate: () => request('/api/client/update'),
+  clientUpdateStatus: () => request('/api/client/update/status'),
+  startClientUpdate: (body: unknown) => post('/api/client/update', body),
+  clientPreferences: () => request('/api/client/preferences'),
+  setClientPreferences: (body: unknown) =>
+    request('/api/client/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clientRoots: () => request('/api/client/roots'),
+  addClientRoot: (body: unknown) => post('/api/client/roots', body),
+  removeClientRoot: (path: string) =>
+    request('/api/client/roots', {
+      method: 'DELETE',
+      body: JSON.stringify({ path }),
+    }),
   bootstrapMesh: (body: unknown) => post('/api/mesh/bootstrap', body),
   meshStatus: () => request('/api/mesh/status'),
   mesh: () => request('/api/mesh'),

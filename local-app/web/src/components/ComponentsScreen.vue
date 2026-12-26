@@ -45,7 +45,8 @@ function statusSummary(comp: any): string {
   else if (s.coordinator_url) parts.push(s.coordinator_url)
   if (Array.isArray(s.volume_sync) && s.volume_sync.length) {
     const errors = s.volume_sync.filter((v: any) => v.state === 'error').length
-    parts.push(errors ? `${errors} sync error(s)` : 'sync ok')
+    const localOnly = s.volume_sync.filter((v: any) => v.state === 'local').length
+    parts.push(errors ? `${errors} sync error(s)` : localOnly ? `${localOnly} local only` : 'sync ok')
   }
   return parts.join(' · ')
 }
