@@ -65,8 +65,8 @@ tokens.
 
 `scripts/build-macos.sh` builds the `atrium` CLI/server binary and the Tauri
 universal macOS app (`universal-apple-darwin` `.app`/`.dmg`) on a macOS host
-(Xcode CLT, Rust targets, Node 26, Tauri CLI v2). CI workflows live at
-the `Release` workflow (all artifacts are attached to every tagged release and `dev-latest`).
+(Xcode CLT, Rust targets, Node 26, Tauri CLI v2). This build is local-only; the
+`Release` workflow does not build or publish macOS artifacts.
 
 The Tauri app currently requires a running local client service on
 `127.0.0.1:7360` (`atrium client run`). The root `atrium` CLI builds on Linux,

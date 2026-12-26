@@ -186,11 +186,12 @@ They can run alongside the production components on the same machine.
   **dev** release (`vYYYY.MM.DD.NNN`) plus the rolling `dev-latest` release;
   both are marked non-Latest (not stable) so production does not pick them up.
   Releases contain generic artifacts with no channel suffix:
-  `atrium-linux-x86_64`, `atrium.exe`, `atrium-macos-universal`,
-  `atrium-gui-linux-x86_64`, `atrium-gui-windows-x86_64.exe`,
-  `atrium-gui-macos-universal.dmg`, and `atrium-android.apk`; the
-  release channel determines whether an installer treats them as dev or
-  stable.
+  `atrium-linux-x86_64`, `atrium.exe`, `atrium-gui-linux-x86_64`,
+  `atrium-gui-windows-x86_64.exe`, and `atrium-android.apk`; the release
+  channel determines whether an installer treats them as dev or stable.
+  macOS code (binary, launchd setup, Tauri app) is kept and can be built
+  locally with `scripts/build-macos.sh`; the Release workflow does not publish
+  macOS artifacts.
 - Production promotion is manual: run the **Promote Release** workflow with a
   tag. It simply marks that existing tag as Latest — GitHub's
   `releases/latest/download/...` now serves those exact bytes; nothing is
