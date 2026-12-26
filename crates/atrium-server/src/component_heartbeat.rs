@@ -3,9 +3,9 @@
 //! Every running Atrium service (client, storage and server) reports its
 //! host/owner/channel/version and role-specific status to the control plane,
 //! and receives queued admin commands (restart or update) in the reply.
-//! Restarting means exiting so the service manager (systemd/launchd/Windows
-//! supervisor) brings the component back; updating runs `atrium upgrade
-//! --no-restart` and then exits so the new binary is loaded.
+//! Restarting means exiting so systemd brings the component back; updating
+//! runs `atrium upgrade --no-restart` and then exits so the new binary is
+//! loaded.
 
 use crate::version;
 use serde_json::{json, Value};
@@ -27,7 +27,6 @@ fn local_hostname() -> String {
         }
     }
     std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "atrium".to_string())

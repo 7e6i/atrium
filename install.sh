@@ -1,5 +1,5 @@
 #!/bin/sh
-# Atrium binary installer for Linux and macOS.
+# Atrium binary installer for Linux.
 #
 # Stages/downloads the `atrium` binary without privileges, installs it into
 # /usr/local/bin (prompting for sudo), then runs `sudo /usr/local/bin/atrium
@@ -76,8 +76,6 @@ ARCH_NAME="$(uname -m)"
 ASSET=""
 if [ "$OS_NAME" = "Linux" ] && [ "$ARCH_NAME" = "x86_64" ]; then
   ASSET="atrium-linux-x86_64"
-elif [ "$OS_NAME" = "Darwin" ]; then
-  ASSET="atrium-macos-universal"
 fi
 
 if [ "$built" -eq 0 ] \

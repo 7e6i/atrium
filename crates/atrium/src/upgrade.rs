@@ -40,96 +40,43 @@ pub struct UpgradeArgs {
     pub skip_client_restart: bool,
 }
 
-fn restart_service(no_restart: bool, skip_client_restart: bool, channel: &str) {
+fn restart_service(no_restart: bool, skip_client_restart: bool, _channel: &str) {
     if no_restart {
         return;
     }
-    #[cfg(windows)]
-    {
-        let _ = (skip_client_restart, channel);
-        // A fresh binary under the AtriumNode Windows service is restarted by
-        // the service supervisor; standalone installs restart however started.
-        println!("Upgrade complete. The node restarts automatically when running as the AtriumNode service.");
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = channel;
-        let mut restarted = Vec::new();
-        let mut manual = Vec::new();
-        let roles: &[&str] = if skip_client_restart {
-            &["server", "storage", "rqlited"]
-        } else {
-            &["server", "storage", "client", "rqlited"]
-        };
-        for role in roles {
-            let unit = format!("atrium-{role}.service");
-            let system_unit = std::path::Path::new("/etc/systemd/system").join(&unit);
-            if system_unit.is_file() {
-                let mut cmd = if unsafe { libc_geteuid() } == 0 {
-                    std::process::Command::new("systemctl")
-                } else {
-                    let mut c = std::process::Command::new("sudo");
-                    c.arg("-n").arg("systemctl");
-                    c
-                };
-                let ok = cmd.arg("restart").arg(&unit).status().map(|s| s.success()).unwrap_or(false);
-                if ok { restarted.push(unit); } else { manual.push(unit); }
-            }
-        }
-        if !restarted.is_empty() {
-            println!("Restarted: {}", restarted.join(", "));
-        }
-        if !manual.is_empty() {
-            println!("Upgrade complete. Restart manually: sudo systemctl restart {}", manual.join(" "));
-        }
-        if restarted.is_empty() && manual.is_empty() {
-            println!("Upgrade complete. No component service units were found; restart the node however you started it.");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = channel;
-        let mut restarted = Vec::new();
-        let mut manual = Vec::new();
-        let roles: &[&str] = if skip_client_restart {
-            &["server", "storage", "rqlited"]
-        } else {
-            &["server", "storage", "client", "rqlited"]
-        };
-        for role in roles {
-            let label = format!("net.atrium.{role}");
-            let plist = format!("/Library/LaunchDaemons/{label}.plist");
-            if !std::path::Path::new(&plist).is_file() {
-                continue;
-            }
+    let mut restarted = Vec::new();
+    let mut manual = Vec::new();
+    let roles: &[&str] = if skip_client_restart {
+        &["server", "storage", "rqlited"]
+    } else {
+        &["server", "storage", "client", "rqlited"]
+    };
+    for role in roles {
+        let unit = format!("atrium-{role}.service");
+        let system_unit = std::path::Path::new("/etc/systemd/system").join(&unit);
+        if system_unit.is_file() {
             let mut cmd = if unsafe { libc_geteuid() } == 0 {
-                std::process::Command::new("launchctl")
+                std::process::Command::new("systemctl")
             } else {
                 let mut c = std::process::Command::new("sudo");
-                c.arg("-n").arg("launchctl");
+                c.arg("-n").arg("systemctl");
                 c
             };
-            let ok = cmd
-                .args(["kickstart", "-k", &format!("system/{label}")])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if ok { restarted.push(label); } else { manual.push(label); }
+            let ok = cmd.arg("restart").arg(&unit).status().map(|s| s.success()).unwrap_or(false);
+            if ok { restarted.push(unit); } else { manual.push(unit); }
         }
-        if !restarted.is_empty() {
-            println!("Restarted: {}", restarted.join(", "));
-        }
-        if !manual.is_empty() {
-            println!("Upgrade complete. Restart manually (sudo launchctl kickstart -k system/<label>): {}", manual.join(", "));
-        }
-        if restarted.is_empty() && manual.is_empty() {
-            println!("Upgrade complete. No component launchd daemons were found; restart the node however you started it.");
-        }
+    }
+    if !restarted.is_empty() {
+        println!("Restarted: {}", restarted.join(", "));
+    }
+    if !manual.is_empty() {
+        println!("Upgrade complete. Restart manually: sudo systemctl restart {}", manual.join(" "));
+    }
+    if restarted.is_empty() && manual.is_empty() {
+        println!("Upgrade complete. No component service units were found; restart the node however you started it.");
     }
 }
 
-#[cfg(not(windows))]
 unsafe fn libc_geteuid() -> u32 {
     extern "C" { fn geteuid() -> u32; }
     geteuid()
@@ -163,7 +110,6 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
             std::env::set_var("ATRIUM_TARGET_HOME", home);
         }
     }
-    #[cfg(unix)]
     if let Some(user) = args.target_user.as_deref() {
         let user = user.trim();
         if !user.is_empty() && user != "root" {
@@ -186,7 +132,6 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
         restart_service(args.no_restart, args.skip_client_restart, &channel);
         return Ok(());
     }
-    #[cfg(unix)]
     if !atrium_server::version::current_binary_writable() {
         bail!(
             "Atrium is installed as a system binary. Update it with: sudo atrium upgrade{}",

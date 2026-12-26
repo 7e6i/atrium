@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -50,7 +49,6 @@ fn default_listen() -> String {
 
 pub fn default_device_id() -> String {
     std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "client".to_string())

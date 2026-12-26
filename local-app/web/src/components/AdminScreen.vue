@@ -137,7 +137,6 @@ function formatExpiry(ts: number): string {
 }
 
 const installScriptUrl = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.sh'
-const installScriptUrlWindows = 'https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1'
 const localOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://mesh.example.com'
 const addServerMeshUrl = computed(() => (mesh.value?.control_url || localOrigin).trim().replace(/\/+$/, ''))
 const addServerEnrollmentToken = computed(() => serverEnrollment.value?.token || '<enrollment-token>')
@@ -151,13 +150,6 @@ const addServerCommand = computed(
     `sudo ~/.local/bin/atrium setup --yes --preset server \\\n` +
     `  --mesh-url ${addServerMeshUrl.value} --join-token ${addServerEnrollmentToken.value}`,
 )
-const addServerInstallWindows = `$env:ATRIUM_SKIP_SETUP="1"; irm ${installScriptUrlWindows} | iex`
-const addServerCommandWindows = computed(
-  () =>
-    `& "$env:LOCALAPPDATA\\atrium\\bin\\atrium.exe" setup --yes --preset server ` +
-    `--mesh-url ${addServerMeshUrl.value} --join-token ${addServerEnrollmentToken.value}`,
-)
-
 async function openAddServer() {
   addServerOpen.value = true
   serverEnrollment.value = null
@@ -531,16 +523,11 @@ onMounted(() => {
               <span v-if="addServerExpiry"> · expires {{ addServerExpiry }}</span>
               · single-server claim
             </p>
-            <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Linux / macOS</h3>
+            <h3 class="card-title" style="font-size: 13px; margin: 14px 0 6px">Linux</h3>
             <p class="hint" style="margin: 0 0 6px">1. Install the binary:</p>
             <CodeBlock :code="addServerInstallCommand" />
             <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server:</p>
             <CodeBlock :code="addServerCommand" />
-            <h3 class="card-title" style="font-size: 13px; margin: 16px 0 6px">Windows</h3>
-            <p class="hint" style="margin: 0 0 6px">1. Install the binary (PowerShell):</p>
-            <CodeBlock :code="addServerInstallWindows" />
-            <p class="hint" style="margin: 12px 0 6px">2. Join this mesh as a server (elevated PowerShell):</p>
-            <CodeBlock :code="addServerCommandWindows" />
             <p class="hint" style="margin-top: 12px">
               Mesh: <code>{{ addServerMeshUrl }}</code>
             </p>

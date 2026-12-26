@@ -61,16 +61,9 @@ pub fn registry_path() -> PathBuf {
             return PathBuf::from(path);
         }
     }
-    #[cfg(windows)]
-    if let Ok(pd) = std::env::var("ProgramData") {
-        if !pd.trim().is_empty() {
-            return PathBuf::from(pd).join("atrium").join("components.json");
-        }
-    }
     home_dir().join(".config").join("atrium").join("components.json")
 }
 
-#[cfg(unix)]
 fn sudo_target_user() -> Option<String> {
     std::env::var("SUDO_USER")
         .ok()
@@ -79,12 +72,10 @@ fn sudo_target_user() -> Option<String> {
 }
 
 fn target_user_name() -> String {
-    #[cfg(unix)]
     if let Some(user) = sudo_target_user() {
         return user;
     }
     std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "atrium".to_string())
@@ -100,65 +91,37 @@ pub(crate) fn system_bin_dir() -> PathBuf {
             return PathBuf::from(dir);
         }
     }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"));
-        base.join("atrium").join("bin")
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from("/usr/local/bin")
-    }
+    PathBuf::from("/usr/local/bin")
 }
 
 pub(crate) fn fix_target_ownership(paths: &[PathBuf]) {
-    #[cfg(unix)]
-    {
-        if !is_root() {
-            return;
-        }
-        let Some(user) = sudo_target_user() else {
-            return;
-        };
-        let group = Command::new("id")
-            .args(["-gn", &user])
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| user.clone());
-        let spec = format!("{user}:{group}");
-        for path in paths {
-            if path.exists() {
-                let _ = Command::new("chown")
-                    .args(["-R", &spec])
-                    .arg(path)
-                    .status();
-            }
+    if !is_root() {
+        return;
+    }
+    let Some(user) = sudo_target_user() else {
+        return;
+    };
+    let group = Command::new("id")
+        .args(["-gn", &user])
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| user.clone());
+    let spec = format!("{user}:{group}");
+    for path in paths {
+        if path.exists() {
+            let _ = Command::new("chown")
+                .args(["-R", &spec])
+                .arg(path)
+                .status();
         }
     }
-    #[cfg(not(unix))]
-    let _ = paths;
 }
 
 fn is_admin_user() -> bool {
-    #[cfg(windows)]
-    {
-        return Command::new("net")
-            .arg("session")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
-    }
-    #[cfg(not(windows))]
-    {
-        is_root()
-    }
+    is_root()
 }
 
 fn require_service_admin(action: &str) -> Result<()> {
@@ -170,12 +133,6 @@ fn require_service_admin(action: &str) -> Result<()> {
         .unwrap_or_else(|_| "atrium".to_string());
     let mut parts = vec![exe];
     parts.extend(std::env::args().skip(1));
-    if cfg!(windows) {
-        bail!(
-            "`atrium components {action}` manages system services and requires Administrator privileges.\nRe-run from an elevated PowerShell: {}",
-            shell_quote_args(&parts)
-        );
-    }
     bail!(
         "`atrium components {action}` manages system services and must be run with sudo.\nRe-run with: sudo {}",
         shell_quote_args(&parts)
@@ -184,7 +141,6 @@ fn require_service_admin(action: &str) -> Result<()> {
 
 fn hostname() -> String {
     std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "atrium".to_string())
@@ -396,8 +352,7 @@ fn systemd_no_service() -> bool {
 }
 
 fn systemd_available() -> bool {
-    cfg!(target_os = "linux")
-        && !systemd_no_service()
+    !systemd_no_service()
         && Path::new("/run/systemd/system").is_dir()
         && Command::new("systemctl")
             .arg("--version")
@@ -436,7 +391,7 @@ fn system_unit_path(name: &str) -> PathBuf {
 /// Install/update a component as a system-wide systemd unit in
 /// `/etc/systemd/system`, running as the invoking user via `User=`/`Group=`.
 fn install_system_unit(name: &str, content: &str) -> Result<bool> {
-    if !cfg!(target_os = "linux") || systemd_no_service() {
+    if systemd_no_service() {
         return Ok(false);
     }
     let unit = format!("{name}.service");
@@ -458,7 +413,7 @@ fn install_system_unit(name: &str, content: &str) -> Result<bool> {
 }
 
 fn disable_system_unit(name: &str, remove: bool) -> Result<bool> {
-    if !cfg!(target_os = "linux") || systemd_no_service() {
+    if systemd_no_service() {
         return Ok(false);
     }
     let unit = format!("{name}.service");
@@ -475,7 +430,7 @@ fn disable_system_unit(name: &str, remove: bool) -> Result<bool> {
 }
 
 fn restart_system_unit(name: &str) -> Result<bool> {
-    if !cfg!(target_os = "linux") || systemd_no_service() {
+    if systemd_no_service() {
         return Ok(false);
     }
     let unit = format!("{name}.service");
@@ -514,11 +469,7 @@ fn current_user_home() -> (String, String) {
 }
 
 fn component_binary_name() -> &'static str {
-    if cfg!(windows) {
-        "atrium.exe"
-    } else {
-        "atrium"
-    }
+    "atrium"
 }
 
 /// Resolve the executable a component service should run.
@@ -588,7 +539,6 @@ fn tailscale_ipv4() -> Option<String> {
         .map(str::to_string)
 }
 
-#[cfg(target_os = "linux")]
 fn install_gui_launcher() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let bin_dir = home_dir().join(".local").join("bin");
@@ -605,7 +555,7 @@ fn install_gui_launcher() -> Result<()> {
     std::fs::write(&launcher, script)?;
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
     let icon = icon_dir.join("atrium.png");
-    if let Some(bytes) = atrium_client::assets::read_static(Path::new(""), "apple-touch-icon.png") {
+    if let Some(bytes) = atrium_client::assets::read_static(Path::new(""), "atrium-180.png") {
         std::fs::write(&icon, bytes)?;
     }
     let desktop = format!(
@@ -622,19 +572,10 @@ fn install_gui_launcher() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn install_gui_launcher() -> Result<()> {
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
 fn remove_gui_launcher() {
     let _ = std::fs::remove_file(home_dir().join(".local/share/applications").join("atrium.desktop"));
     let _ = std::fs::remove_file(home_dir().join(".local/bin").join("atrium-ui"));
 }
-
-#[cfg(not(target_os = "linux"))]
-fn remove_gui_launcher() {}
 
 pub(crate) fn enable_client(args: Vec<OsString>) -> Result<()> {
     let opts: ClientOpts = parse_component("client", args)?;
@@ -1146,24 +1087,11 @@ fn find_rqlited() -> Result<String> {
             return Ok(path);
         }
     }
-    #[allow(unused_mut)]
-    let mut candidates = vec![
+    let candidates = vec![
         system_bin_dir().join("rqlited"),
         PathBuf::from("/usr/local/bin/rqlited"),
         PathBuf::from("/usr/bin/rqlited"),
-        PathBuf::from("/opt/homebrew/bin/rqlited"),
     ];
-    #[cfg(windows)]
-    if let Ok(pd) = std::env::var("ProgramData") {
-        if !pd.trim().is_empty() {
-            candidates.push(
-                PathBuf::from(pd)
-                    .join("atrium")
-                    .join("bin")
-                    .join("rqlited.exe"),
-            );
-        }
-    }
     for candidate in candidates {
         if candidate.is_file() {
             return Ok(candidate.to_string_lossy().to_string());
@@ -1201,28 +1129,11 @@ struct GuiOpts {
 }
 
 fn gui_asset_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "atrium-gui-windows-x86_64.exe"
-    } else if cfg!(target_os = "macos") {
-        "atrium-gui-macos-universal.dmg"
-    } else {
-        "atrium-gui-linux-x86_64"
-    }
+    "atrium-gui-linux-x86_64"
 }
 
 fn gui_install_target() -> PathBuf {
-    if cfg!(target_os = "windows") {
-        if let Ok(pd) = std::env::var("ProgramData") {
-            if !pd.trim().is_empty() {
-                return PathBuf::from(pd).join("atrium").join("bin").join("atrium-gui.exe");
-            }
-        }
-        home_dir().join(".local").join("bin").join("atrium-gui.exe")
-    } else if cfg!(target_os = "macos") {
-        home_dir().join("Applications").join("Atrium.app")
-    } else {
-        home_dir().join(".local").join("bin").join("atrium-gui")
-    }
+    home_dir().join(".local").join("bin").join("atrium-gui")
 }
 
 fn download_bytes(url: &str) -> Result<Vec<u8>> {
@@ -1253,36 +1164,15 @@ fn write_gui_file(target: &Path, bytes: &[u8]) -> Result<()> {
         .map(|p| p.join(format!("{name}.tmp-{}", std::process::id())))
         .unwrap_or_else(|| PathBuf::from(format!("{name}.tmp-{}", std::process::id())));
     std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
-    #[cfg(windows)]
-    {
-        if target.exists() {
-            let old = target.with_extension("old.exe");
-            if old.exists() {
-                let _ = std::fs::remove_file(&old);
-            }
-            if std::fs::rename(target, &old).is_ok() {
-                if let Err(err) = std::fs::rename(&tmp, target) {
-                    let _ = std::fs::rename(&old, target);
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(err.into());
-                }
-                return Ok(());
-            }
-        }
     }
     std::fs::rename(&tmp, target).with_context(|| format!("replace {}", target.display()))?;
     Ok(())
 }
 
 fn install_gui_download(target: &Path, url: &str) -> Result<()> {
-    if cfg!(target_os = "macos") {
-        return install_gui_macos(target, url);
-    }
     if let Ok(src) = std::env::var("ATRIUM_DESKTOP_BINARY") {
         if !src.trim().is_empty() && Path::new(src.trim()).is_file() {
             return install_file(src.trim(), target);
@@ -1300,9 +1190,6 @@ fn download_gui_binary_with(
 ) -> Result<()> {
     let target = gui_install_target();
     if target.is_file() && !force {
-        return Ok(());
-    }
-    if cfg!(target_os = "macos") && target.is_dir() && !force {
         return Ok(());
     }
     let url = format!(
@@ -1336,90 +1223,11 @@ pub(crate) fn update_gui_component(
     Ok(Some(target))
 }
 
-#[cfg(target_os = "macos")]
-fn install_gui_macos(target: &Path, url: &str) -> Result<()> {
-    let dmg = std::env::temp_dir().join(format!("atrium-gui-{}.dmg", std::process::id()));
-    let mount = std::env::temp_dir().join(format!("atrium-dmg-{}", std::process::id()));
-    let bytes = download_bytes(url)?;
-    std::fs::write(&dmg, &bytes)?;
-    std::fs::create_dir_all(&mount)?;
-    let attach = Command::new("hdiutil")
-        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
-        .arg(&mount)
-        .arg(&dmg)
-        .status()
-        .context("mount macOS desktop DMG")?;
-    if !attach.success() {
-        let _ = std::fs::remove_file(&dmg);
-        bail!("hdiutil attach failed for {}", dmg.display());
-    }
-    let app = std::fs::read_dir(&mount)
-        .ok()
-        .and_then(|rd| {
-            rd.flatten().find_map(|e| {
-                let p = e.path();
-                if p.extension().and_then(|s| s.to_str()) == Some("app") {
-                    Some(p)
-                } else {
-                    None
-                }
-            })
-        });
-    let result = (|| -> Result<()> {
-        let app = app.ok_or_else(|| anyhow::anyhow!("no .app found inside desktop DMG"))?;
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        if target.exists() {
-            std::fs::remove_dir_all(target)?;
-        }
-        let status = Command::new("cp")
-            .args(["-R"])
-            .arg(&app)
-            .arg(target)
-            .status()
-            .context("copy Atrium.app")?;
-        if !status.success() {
-            bail!("copy Atrium.app failed");
-        }
-        Ok(())
-    })();
-    let _ = Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount).status();
-    let _ = std::fs::remove_file(&dmg);
-    let _ = std::fs::remove_dir_all(&mount);
-    result
-}
-
-#[cfg(not(target_os = "macos"))]
-fn install_gui_macos(_target: &Path, _url: &str) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn install_windows_shortcut(target: &Path) -> Result<()> {
-    let ps = format!(
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Atrium.lnk')); $s.TargetPath='{}'; $s.WorkingDirectory=Split-Path '{}'; $s.Save()",
-        target.to_string_lossy().replace('\'', "''"),
-        target.to_string_lossy().replace('\'', "''")
-    );
-    Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-        .status()
-        .context("create Start Menu shortcut")?;
-    Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn install_windows_shortcut(_target: &Path) -> Result<()> {
-    Ok(())
-}
-
 fn install_file(src: &str, dst: &Path) -> Result<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::copy(src, dst)?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o755))?;
@@ -1430,12 +1238,7 @@ fn install_file(src: &str, dst: &Path) -> Result<()> {
 pub(crate) fn enable_gui(args: Vec<OsString>) -> Result<()> {
     let opts: GuiOpts = parse_component("gui", args)?;
     download_gui_binary(opts.force)?;
-    #[cfg(target_os = "linux")]
     install_gui_launcher()?;
-    #[cfg(target_os = "windows")]
-    install_windows_shortcut(&gui_install_target())?;
-    #[cfg(target_os = "macos")]
-    println!("Installed Atrium.app to {}", gui_install_target().display());
     let mut c = load_components();
     set_component_enabled(&mut c, "gui", true)?;
     save_components(&c)?;
@@ -1581,37 +1384,7 @@ fn status(json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn init_windows_defaults() {
-    let Ok(pd) = std::env::var("ProgramData") else {
-        return;
-    };
-    if pd.trim().is_empty() {
-        return;
-    }
-    let base = PathBuf::from(pd).join("atrium");
-    for (var, file) in [
-        ("ATRIUM_COMPONENTS_FILE", "components.json"),
-        ("ATRIUM_CLIENT_CONFIG", "client.json"),
-        ("ATRIUM_CLIENT_KEY_FILE", "client-key.json"),
-        ("ATRIUM_CLIENT_CACHE_DIR", "cache"),
-        ("ATRIUM_STORAGE_CONFIG", "storage.json"),
-        ("ATRIUM_NODE_CONFIG", "node.json"),
-    ] {
-        let has_value = std::env::var(var)
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
-        if !has_value {
-            std::env::set_var(var, base.join(file));
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn init_windows_defaults() {}
-
 pub async fn run_with_args(args: Vec<OsString>) -> Result<()> {
-    init_windows_defaults();
     let mut argv = vec![OsString::from("atrium-components")];
     argv.extend(args);
     let cli = ComponentsCli::parse_from(argv);
@@ -1890,7 +1663,6 @@ fn run_storage_volume(cmd: StorageVolumeCmd) -> Result<()> {
 }
 
 pub async fn run_storage(args: Vec<OsString>) -> Result<()> {
-    init_windows_defaults();
     let mut argv = vec![OsString::from("atrium")];
     argv.extend(args);
     let cli = StorageCli::parse_from(argv);

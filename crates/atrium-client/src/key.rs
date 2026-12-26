@@ -19,7 +19,6 @@ pub fn load_key(path: &Path) -> Result<Option<(String, [u8; KEY_LEN])>> {
     if !path.is_file() {
         return Ok(None);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = std::fs::metadata(path) {
@@ -52,13 +51,11 @@ pub fn save_key(path: &Path, key_id: &str, key: &[u8; KEY_LEN]) -> Result<()> {
     let payload = json!({"key_id": key_id, "key": b64(key)});
     std::fs::write(&tmp, serde_json::to_vec_pretty(&payload)?)
         .with_context(|| format!("write {}", tmp.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
     }
     std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));

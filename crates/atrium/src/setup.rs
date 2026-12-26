@@ -51,15 +51,6 @@ struct Selection {
 }
 
 fn is_root() -> bool {
-    if cfg!(windows) {
-        return Command::new("net")
-            .arg("session")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-    }
     Command::new("id")
         .arg("-u")
         .output()
@@ -76,12 +67,6 @@ fn require_root() -> Result<()> {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| "atrium".to_string());
-    if cfg!(windows) {
-        bail!(
-            "`atrium setup` installs system services and requires Administrator privileges.\nRe-run from an elevated PowerShell: {} setup",
-            exe
-        );
-    }
     let mut args = vec![exe];
     args.extend(std::env::args().skip(1));
     bail!(
@@ -202,7 +187,6 @@ fn target_bin_dir() -> PathBuf {
     components::system_bin_dir()
 }
 
-#[cfg(not(target_os = "windows"))]
 fn init_unix_env() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -220,88 +204,6 @@ fn init_unix_env() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-fn windows_base_dir() -> PathBuf {
-    std::env::var("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"))
-        .join("atrium")
-}
-
-#[cfg(target_os = "windows")]
-fn init_windows_env() -> Result<()> {
-    let base = windows_base_dir();
-    let bin = base.join("bin");
-    std::fs::create_dir_all(&bin)?;
-    let current = std::env::current_exe()?;
-    let prod_exe = bin.join("atrium.exe");
-    if current != prod_exe {
-        std::fs::copy(&current, &prod_exe)?;
-    }
-    std::env::set_var("ATRIUM_PROD_BIN", &prod_exe);
-    for (var, file) in [
-        ("ATRIUM_COMPONENTS_FILE", "components.json"),
-        ("ATRIUM_CLIENT_CONFIG", "client.json"),
-        ("ATRIUM_CLIENT_KEY_FILE", "client-key.json"),
-        ("ATRIUM_CLIENT_CACHE_DIR", "cache"),
-        ("ATRIUM_STORAGE_CONFIG", "storage.json"),
-        ("ATRIUM_NODE_CONFIG", "node.json"),
-    ] {
-        std::env::set_var(var, base.join(file));
-    }
-    let rqlited = bin.join("rqlited.exe");
-    if rqlited.is_file() {
-        std::env::set_var("ATRIUM_RQLITED_BIN", &rqlited);
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn chown_target(path: &Path) {
-    #[cfg(unix)]
-    {
-        if !is_root() {
-            return;
-        }
-        if let Ok(user) = std::env::var("SUDO_USER") {
-            let user = user.trim();
-            if !user.is_empty() && user != "root" {
-                let group = Command::new("id")
-                    .args(["-gn", user])
-                    .output()
-                    .ok()
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| user.to_string());
-                let _ = Command::new("chown")
-                    .args(["-R", &format!("{user}:{group}")])
-                    .arg(path)
-                    .status();
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
-
-#[cfg(target_os = "windows")]
-fn find_file_recursive(dir: &Path, name: &str) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(name) {
-            return Some(path);
-        }
-        if path.is_dir() {
-            if let Some(found) = find_file_recursive(&path, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
 fn rqlited_path() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("ATRIUM_RQLITED_BIN") {
         let trimmed = explicit.trim();
@@ -311,16 +213,13 @@ fn rqlited_path() -> Option<PathBuf> {
     }
     let bin_dir = target_bin_dir();
     let mut candidates = vec![
-        bin_dir.join(if cfg!(windows) { "rqlited.exe" } else { "rqlited" }),
+        bin_dir.join("rqlited"),
         PathBuf::from("/usr/local/bin/rqlited"),
         PathBuf::from("/usr/bin/rqlited"),
-        PathBuf::from("/opt/homebrew/bin/rqlited"),
     ];
     if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(if cfg!(windows) { ';' } else { ':' }) {
-            candidates.push(
-                Path::new(dir).join(if cfg!(windows) { "rqlited.exe" } else { "rqlited" }),
-            );
+        for dir in path.split(':') {
+            candidates.push(Path::new(dir).join("rqlited"));
         }
     }
     candidates.into_iter().find(|p| p.is_file())
@@ -330,106 +229,54 @@ fn ensure_rqlited() -> Result<()> {
     if rqlited_path().is_some() {
         return Ok(());
     }
-    if cfg!(target_os = "macos") {
-        bail!("rqlited not found; install rqlite (for example `brew install rqlite`) or set ATRIUM_RQLITED_BIN");
+    if !cfg!(target_arch = "x86_64") {
+        bail!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN");
     }
-    #[cfg(target_os = "windows")]
-    {
-        let url = format!(
-            "https://github.com/rqlite/rqlite/releases/download/{RQLITE_VERSION}/rqlite-{RQLITE_VERSION}-win64.zip"
-        );
-        println!("Downloading rqlite {RQLITE_VERSION}");
-        let resp = ureq::get(&url)
-            .timeout(std::time::Duration::from_secs(180))
-            .call()
-            .with_context(|| format!("download {url}"))?;
-        let tmp = std::env::temp_dir().join(format!("atrium-rqlite-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp)?;
-        let zip = tmp.join("rqlite.zip");
-        let mut bytes = Vec::new();
-        use std::io::Read;
-        resp.into_reader().read_to_end(&mut bytes)?;
-        std::fs::write(&zip, &bytes)?;
-        let extract = tmp.join("extract");
-        let status = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(format!(
-                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                zip.display(),
-                extract.display()
-            ))
-            .status()
-            .context("extract rqlite")?;
-        if !status.success() {
-            bail!("could not extract rqlite");
-        }
-        let extracted = find_file_recursive(&extract, "rqlited.exe")
-            .ok_or_else(|| anyhow::anyhow!("rqlite archive did not contain rqlited.exe"))?;
-        let bin_dir = target_bin_dir();
-        std::fs::create_dir_all(&bin_dir)?;
-        let target = bin_dir.join("rqlited.exe");
-        std::fs::copy(&extracted, &target)?;
-        let _ = std::fs::remove_dir_all(&tmp);
-        println!("Installed {}", target.display());
-        return Ok(());
+    let url = format!(
+        "https://github.com/rqlite/rqlite/releases/download/{RQLITE_VERSION}/rqlite-{RQLITE_VERSION}-linux-amd64.tar.gz"
+    );
+    println!("Downloading rqlite {RQLITE_VERSION}");
+    let resp = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(180))
+        .call()
+        .with_context(|| format!("download {url}"))?;
+    let tmp = std::env::temp_dir().join(format!("atrium-rqlite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let archive = tmp.join("rqlite.tar.gz");
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    resp.into_reader().read_to_end(&mut bytes)?;
+    std::fs::write(&archive, &bytes)?;
+    let status = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&tmp)
+        .status()
+        .context("extract rqlite")?;
+    if !status.success() {
+        bail!("could not extract rqlite");
     }
-    #[cfg(target_os = "linux")]
-    {
-        if !cfg!(target_arch = "x86_64") {
-            bail!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN");
-        }
-        let url = format!(
-            "https://github.com/rqlite/rqlite/releases/download/{RQLITE_VERSION}/rqlite-{RQLITE_VERSION}-linux-amd64.tar.gz"
-        );
-        println!("Downloading rqlite {RQLITE_VERSION}");
-        let resp = ureq::get(&url)
-            .timeout(std::time::Duration::from_secs(180))
-            .call()
-            .with_context(|| format!("download {url}"))?;
-        let tmp = std::env::temp_dir().join(format!("atrium-rqlite-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp)?;
-        let archive = tmp.join("rqlite.tar.gz");
-        let mut bytes = Vec::new();
-        use std::io::Read;
-        resp.into_reader().read_to_end(&mut bytes)?;
-        std::fs::write(&archive, &bytes)?;
-        let status = Command::new("tar")
-            .arg("-xzf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&tmp)
-            .status()
-            .context("extract rqlite")?;
-        if !status.success() {
-            bail!("could not extract rqlite");
-        }
-        let extracted = tmp
-            .join(format!("rqlite-{RQLITE_VERSION}-linux-amd64"))
-            .join("rqlited");
-        if !extracted.is_file() {
-            bail!("rqlite archive did not contain rqlited");
-        }
-        let bin_dir = target_bin_dir();
-        std::fs::create_dir_all(&bin_dir)?;
-        let target = bin_dir.join("rqlited");
-        std::fs::copy(&extracted, &target)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
-        let _ = std::fs::remove_dir_all(&tmp);
-        println!("Installed {}", target.display());
-        return Ok(());
+    let extracted = tmp
+        .join(format!("rqlite-{RQLITE_VERSION}-linux-amd64"))
+        .join("rqlited");
+    if !extracted.is_file() {
+        bail!("rqlite archive did not contain rqlited");
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    bail!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN");
-    #[allow(unreachable_code)]
+    let bin_dir = target_bin_dir();
+    std::fs::create_dir_all(&bin_dir)?;
+    let target = bin_dir.join("rqlited");
+    std::fs::copy(&extracted, &target)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    println!("Installed {}", target.display());
     Ok(())
 }
 
 fn hostname() -> String {
     std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "atrium".to_string())
@@ -448,9 +295,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     argv.extend(args);
     let opts = SetupArgs::parse_from(argv);
     require_root()?;
-    #[cfg(target_os = "windows")]
-    init_windows_env()?;
-    #[cfg(not(target_os = "windows"))]
     init_unix_env()?;
 
     let interactive = !opts.yes && std::io::stdin().is_terminal();
@@ -612,11 +456,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
 
     let _ = &mut sync_dir;
 
-    #[cfg(target_os = "windows")]
-    install_windows_service(&host)?;
-    #[cfg(target_os = "macos")]
-    install_launchd_services(sel, &home, &host, &target_user_name())?;
-
     println!("\nSetup complete. Check components with: atrium components status");
     if sel.storage {
         println!("Storage is installed with no volumes. After claiming the server, add one with: sudo atrium storage volume add <path> <size>");
@@ -627,378 +466,6 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         } else {
             println!("Open the Atrium client UI at http://127.0.0.1:7360 (or the Atrium GUI) to sign in.");
         }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn target_user_name() -> String {
-    #[cfg(unix)]
-    if let Ok(user) = std::env::var("SUDO_USER") {
-        let user = user.trim();
-        if !user.is_empty() && user != "root" {
-            return user.to_string();
-        }
-    }
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "atrium".to_string())
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn node_rqlite_join(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let config: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    config["rqlite_join"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn node_bootstrap_token(path: &Path) -> String {
-    let raw = std::fs::read_to_string(path).unwrap_or_default();
-    let config: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-    config["bootstrap_token"]
-        .as_str()
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string()
-}
-
-#[cfg(target_os = "windows")]
-fn tailscale_ipv4() -> String {
-    for candidate in ["tailscale", r"C:\Program Files\Tailscale\tailscale.exe"] {
-        if let Ok(out) = Command::new(candidate).args(["ip", "-4"]).output() {
-            if out.status.success() {
-                if let Ok(text) = String::from_utf8(out.stdout) {
-                    if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
-                        return line.to_string();
-                    }
-                }
-            }
-        }
-    }
-    String::new()
-}
-
-#[cfg(target_os = "windows")]
-fn install_windows_service(host: &str) -> Result<()> {
-    let base = windows_base_dir();
-    let bin = base.join("bin");
-    let exe = bin.join("atrium.exe");
-    let rqlite_exe = rqlited_path().unwrap_or_else(|| bin.join("rqlited.exe"));
-    if !exe.is_file() {
-        bail!("Atrium binary not found at {}", exe.display());
-    }
-    let base_s = base.to_string_lossy().to_string();
-    let bin_s = bin.to_string_lossy().to_string();
-    let exe_s = exe.to_string_lossy().to_string();
-    let rq_s = rqlite_exe.to_string_lossy().to_string();
-    let adv = tailscale_ipv4();
-
-    let mut children: Vec<serde_json::Value> = Vec::new();
-    children.push(serde_json::json!({
-        "name": "client", "component": "client", "exe": exe_s,
-        "args": ["client", "--config", format!("{base_s}\\client.json"), "run"]
-    }));
-    children.push(serde_json::json!({
-        "name": "storage", "component": "storage", "exe": exe_s,
-        "args": ["storage", "run", "--config", format!("{base_s}\\storage.json")]
-    }));
-    if rqlite_exe.is_file() {
-        let rqlite_dir = base.join("data").join("rqlite");
-        std::fs::create_dir_all(&rqlite_dir)?;
-        let rqlite_join = node_rqlite_join(&base.join("node.json"));
-        let bootstrap_token = node_bootstrap_token(&base.join("node.json"));
-        let mut rq_args = vec![
-            "-node-id".to_string(), host.to_string(),
-            "-http-addr".to_string(), "0.0.0.0:4001".to_string(),
-            "-raft-addr".to_string(), "0.0.0.0:4002".to_string(),
-            "-raft-heartbeat-timeout".to_string(), "3s".to_string(),
-            "-raft-election-timeout".to_string(), "5s".to_string(),
-            "-raft-commit-timeout".to_string(), "500ms".to_string(),
-            "-raft-leader-lease-timeout".to_string(), "2s".to_string(),
-        ];
-        if !adv.is_empty() {
-            rq_args.push("-http-adv-addr".to_string());
-            rq_args.push(format!("{adv}:4001"));
-            rq_args.push("-raft-adv-addr".to_string());
-            rq_args.push(format!("{adv}:4002"));
-        }
-        if let Some(join) = rqlite_join.as_deref() {
-            rq_args.push("-join".to_string());
-            rq_args.push(join.to_string());
-            rq_args.push("-raft-non-voter".to_string());
-        }
-        rq_args.push(rqlite_dir.to_string_lossy().to_string());
-        children.push(serde_json::json!({
-            "name": "rqlited", "component": "rqlited", "exe": rq_s, "args": rq_args
-        }));
-        children.push(serde_json::json!({
-            "name": "server", "component": "server", "exe": exe_s,
-            "args": ["server", "--config", format!("{base_s}\\node.json"), "run",
-                     "--listen", "0.0.0.0:7361", "--coord-listen", "0.0.0.0:7362",
-                     "--edge-bind", "0.0.0.0:80"],
-            "env": {
-                "NODE_ID": host,
-                "ATRIUM_RQLITE_URL": "http://127.0.0.1:4001",
-                "ATRIUM_MESH_INPROCESS": "1",
-                "ATRIUM_REPLICATION": "2",
-                "ATRIUM_BOOTSTRAP_TOKEN": bootstrap_token
-            }
-        }));
-
-    }
-    let log_dir = base.join("logs");
-    std::fs::create_dir_all(&log_dir)?;
-    let service_json = serde_json::json!({
-        "log_dir": log_dir.to_string_lossy(),
-        "children": children,
-    });
-    std::fs::write(
-        base.join("service.json"),
-        serde_json::to_vec_pretty(&service_json)?,
-    )?;
-    let _ = &bin_s;
-
-    for port in [7360, 7361, 7362, 7363, 80, 8081, 4001, 4002] {
-        let _ = Command::new("netsh")
-            .args([
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                &format!("name=Atrium node {port}"),
-                "dir=in",
-                "action=allow",
-                "protocol=TCP",
-                &format!("localport={port}"),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-
-    let _ = Command::new("sc.exe").args(["stop", "AtriumNode"]).status();
-    std::thread::sleep(std::time::Duration::from_millis(800));
-    let _ = Command::new("sc.exe").args(["delete", "AtriumNode"]).status();
-    std::thread::sleep(std::time::Duration::from_millis(800));
-
-    let bin_path = format!("\"{}\" service", exe.display());
-    let status = Command::new("sc.exe")
-        .args([
-            "create",
-            "AtriumNode",
-            "binPath=",
-            &bin_path,
-            "start=",
-            "auto",
-            "DisplayName=",
-            "Atrium Node",
-        ])
-        .status()
-        .context("create AtriumNode Windows service")?;
-    if !status.success() {
-        bail!("sc.exe create AtriumNode failed with {status}");
-    }
-    let _ = Command::new("sc.exe")
-        .args(["description", "AtriumNode", "Atrium components: client, storage, server"])
-        .status();
-    let _ = Command::new("sc.exe")
-        .args([
-            "failure",
-            "AtriumNode",
-            "reset=",
-            "86400",
-            "actions=",
-            "restart/5000/restart/5000/restart/5000",
-        ])
-        .status();
-    let status = Command::new("sc.exe")
-        .args(["start", "AtriumNode"])
-        .status()
-        .context("start AtriumNode Windows service")?;
-    if !status.success() {
-        bail!("sc.exe start AtriumNode failed with {status}");
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-#[cfg(target_os = "macos")]
-fn mac_tailscale_ipv4() -> String {
-    Command::new("tailscale")
-        .args(["ip", "-4"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string))
-        .unwrap_or_default()
-}
-
-#[cfg(target_os = "macos")]
-fn write_launchd_daemon(
-    label: &str,
-    program: &Path,
-    args: &[String],
-    envs: &[(&str, String)],
-    user: &str,
-    home: &Path,
-) -> Result<()> {
-    let log_dir = home.join("Library").join("Logs").join("Atrium");
-    std::fs::create_dir_all(&log_dir)?;
-    chown_target(&log_dir);
-    let mut xml = String::new();
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
-    xml.push_str("<plist version=\"1.0\"><dict>\n");
-    xml.push_str(&format!("  <key>Label</key><string>{}</string>\n", xml_escape(label)));
-    xml.push_str(&format!("  <key>UserName</key><string>{}</string>\n", xml_escape(user)));
-    xml.push_str(&format!("  <key>WorkingDirectory</key><string>{}</string>\n", xml_escape(&home.to_string_lossy())));
-    xml.push_str("  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n");
-    xml.push_str(&format!("  <key>StandardOutPath</key><string>{}/{}.out.log</string>\n", xml_escape(&log_dir.to_string_lossy()), xml_escape(label)));
-    xml.push_str(&format!("  <key>StandardErrorPath</key><string>{}/{}.err.log</string>\n", xml_escape(&log_dir.to_string_lossy()), xml_escape(label)));
-    xml.push_str("  <key>ProgramArguments</key><array>\n");
-    xml.push_str(&format!("    <string>{}</string>\n", xml_escape(&program.to_string_lossy())));
-    for arg in args {
-        xml.push_str(&format!("    <string>{}</string>\n", xml_escape(arg)));
-    }
-    xml.push_str("  </array>\n");
-    if !envs.is_empty() {
-        xml.push_str("  <key>EnvironmentVariables</key><dict>\n");
-        for (key, value) in envs {
-            xml.push_str(&format!("    <key>{}</key><string>{}</string>\n", xml_escape(key), xml_escape(value)));
-        }
-        xml.push_str("  </dict>\n");
-    }
-    xml.push_str("</dict></plist>\n");
-
-    let target = PathBuf::from(format!("/Library/LaunchDaemons/{label}.plist"));
-    std::fs::write(&target, xml)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644))?;
-    }
-    let _ = Command::new("chown")
-        .args(["root:wheel"])
-        .arg(&target)
-        .status();
-    let _ = Command::new("launchctl")
-        .args(["bootout", &format!("system/{label}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let status = Command::new("launchctl")
-        .arg("bootstrap")
-        .arg("system")
-        .arg(&target)
-        .status()
-        .with_context(|| format!("bootstrap launchd daemon {label}"))?;
-    if !status.success() {
-        bail!("launchctl bootstrap failed for {label}");
-    }
-    let _ = Command::new("launchctl")
-        .args(["enable", &format!("system/{label}")])
-        .status();
-    let _ = Command::new("launchctl")
-        .args(["kickstart", "-k", &format!("system/{label}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    println!("Loaded launchd daemon {label}");
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str) -> Result<()> {
-    let bin_dir = target_bin_dir();
-    let prod = bin_dir.join("atrium");
-    let rqlited = rqlited_path().ok_or_else(|| anyhow::anyhow!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN"))?;
-    let config_dir = home.join(".config").join("atrium");
-    let adv = mac_tailscale_ipv4();
-    let adv = if adv.is_empty() { host.to_string() } else { adv };
-
-    if sel.server {
-        let (rq_label, rq_args, rq_data, rq_http, rq_raft) = if sel.server {
-            let mut args = vec![
-                "-node-id".to_string(), host.to_string(),
-                "-http-addr".to_string(), "0.0.0.0:4001".to_string(),
-                "-raft-addr".to_string(), "0.0.0.0:4002".to_string(),
-                "-raft-heartbeat-timeout".to_string(), "3s".to_string(),
-                "-raft-election-timeout".to_string(), "5s".to_string(),
-                "-raft-commit-timeout".to_string(), "500ms".to_string(),
-                "-raft-leader-lease-timeout".to_string(), "2s".to_string(),
-                "-http-adv-addr".to_string(), format!("{adv}:4001"),
-                "-raft-adv-addr".to_string(), format!("{adv}:4002"),
-            ];
-            let join = node_rqlite_join(&config_dir.join("node.json"));
-            if let Some(join) = join.as_deref() {
-                args.push("-join".to_string());
-                args.push(join.to_string());
-                args.push("-raft-non-voter".to_string());
-            }
-            let data = home.join(".local").join("share").join("atrium").join("rqlite");
-            std::fs::create_dir_all(&data)?;
-            chown_target(&data);
-            args.push(data.to_string_lossy().to_string());
-            ("net.atrium.rqlited", args, data, 4001, 4002)
-        } else {
-            ("", Vec::new(), PathBuf::new(), 0, 0)
-        };
-        if sel.server {
-            write_launchd_daemon(&rq_label, &rqlited, &rq_args, &[], user, home)?;
-            let _ = (rq_data, rq_http, rq_raft);
-            let mut server_args = vec![
-                "server".to_string(),
-                "--config".to_string(),
-                config_dir.join("node.json").to_string_lossy().to_string(),
-                "run".to_string(),
-                "--listen".to_string(), "0.0.0.0:7361".to_string(),
-                "--coord-listen".to_string(), "0.0.0.0:7362".to_string(),
-                "--edge-bind".to_string(), "0.0.0.0:80".to_string(),
-            ];
-            let _ = &mut server_args;
-            let envs = vec![
-                ("NODE_ID", host.to_string()),
-                ("ATRIUM_RQLITE_URL", "http://127.0.0.1:4001".to_string()),
-                ("ATRIUM_MESH_INPROCESS", "1".to_string()),
-                ("ATRIUM_REPLICATION", "2".to_string()),
-                ("ATRIUM_BOOTSTRAP_TOKEN", node_bootstrap_token(&config_dir.join("node.json"))),
-            ];
-            write_launchd_daemon("net.atrium.server", &prod, &server_args, &envs, user, home)?;
-        }
-    }
-    if sel.client {
-        let args = vec![
-            "client".to_string(),
-            "--config".to_string(),
-            config_dir.join("client.json").to_string_lossy().to_string(),
-            "run".to_string(),
-        ];
-        write_launchd_daemon("net.atrium.client", &prod, &args, &[], user, home)?;
-    }
-    if sel.storage {
-        let args = vec![
-            "storage".to_string(),
-            "run".to_string(),
-            "--config".to_string(),
-            config_dir.join("storage.json").to_string_lossy().to_string(),
-        ];
-        write_launchd_daemon("net.atrium.storage", &prod, &args, &[], user, home)?;
     }
     Ok(())
 }

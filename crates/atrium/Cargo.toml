@@ -21,6 +21,3 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 ureq.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-service = "0.8"

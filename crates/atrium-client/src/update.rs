@@ -48,9 +48,6 @@ impl UpdateStatus {
 }
 
 pub fn supported() -> bool {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
-        return false;
-    }
     atrium_server::version::core_asset_name().is_ok()
 }
 
@@ -70,24 +67,6 @@ fn upgrade_args(channel: &str, version: &str) -> Vec<String> {
     args.push("--target-home".to_string());
     args.push(atrium_server::preferences::home_dir().to_string_lossy().to_string());
     args
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn shell_quote(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./:=+".contains(c))
-    {
-        value.to_string()
-    } else {
-        format!("'{}'", value.replace('\'', "'\\''"))
-    }
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn powershell_quote(value: &str) -> String {
-    value.replace('\'', "''")
 }
 
 fn desktop_envs() -> Vec<(String, String)> {
@@ -139,62 +118,14 @@ fn desktop_envs() -> Vec<(String, String)> {
 fn build_command(channel: &str, version: &str) -> Result<Command> {
     let exe = atrium_server::version::current_binary_path().map_err(|e| anyhow::anyhow!(e))?;
     let args = upgrade_args(channel, version);
-
-    #[cfg(target_os = "linux")]
-    {
-        let mut cmd = Command::new("pkexec");
-        cmd.arg(&exe);
-        cmd.args(&args);
-        for (key, value) in desktop_envs() {
-            cmd.env(key, value);
-        }
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        return Ok(cmd);
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(&exe);
+    cmd.args(&args);
+    for (key, value) in desktop_envs() {
+        cmd.env(key, value);
     }
-    #[cfg(target_os = "macos")]
-    {
-        let mut parts = vec![shell_quote(&exe.to_string_lossy())];
-        for arg in &args {
-            parts.push(shell_quote(arg));
-        }
-        let shell = parts.join(" ");
-        let script = format!(
-            "do shell script \"{}\" with administrator privileges",
-            shell.replace('\\', "\\\\").replace('"', "\\\"")
-        );
-        let mut cmd = Command::new("osascript");
-        cmd.arg("-e").arg(script);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        return Ok(cmd);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if atrium_server::version::current_binary_writable() {
-            let mut cmd = Command::new(&exe);
-            cmd.args(&args);
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-            return Ok(cmd);
-        }
-        let arg_list = args
-            .iter()
-            .map(|arg| format!("'{}'", powershell_quote(arg)))
-            .collect::<Vec<_>>()
-            .join(",");
-        let script = format!(
-            "$p = Start-Process -FilePath '{}' -ArgumentList @({}) -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
-            powershell_quote(&exe.to_string_lossy()),
-            arg_list
-        );
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        return Ok(cmd);
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        let _ = (exe, args);
-        bail!("GUI updates are not supported on this platform")
-    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(cmd)
 }
 
 fn cancelled(output: &str) -> bool {

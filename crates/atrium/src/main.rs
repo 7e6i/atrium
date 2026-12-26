@@ -8,7 +8,6 @@ use std::ffi::OsString;
 mod admin;
 mod components;
 mod mesh;
-mod service;
 mod setup;
 mod upgrade;
 
@@ -76,9 +75,6 @@ enum Cmd {
     },
     /// Download and replace this binary with the latest GitHub release build.
     Upgrade(upgrade::UpgradeArgs),
-    /// Run as the Windows service supervisor (installed by install.ps1).
-    #[command(hide = true)]
-    Service,
 }
 
 fn with_prog(extra: Vec<OsString>) -> Vec<OsString> {
@@ -91,7 +87,7 @@ fn parse_cli_with_leading_config() -> Cli {
     let raw: Vec<OsString> = std::env::args_os().collect();
     let known = [
         "server", "client", "admin", "components", "setup", "storage", "node", "coord", "control", "edge",
-        "mesh", "upgrade", "service",
+        "mesh", "upgrade",
     ];
     let found = raw
         .iter()
@@ -161,6 +157,5 @@ async fn main() -> Result<()> {
         Some(Cmd::Control { args }) => atrium_control::run_with_args(with_prog(args)).await,
         Some(Cmd::Edge { args }) => atrium_control::edge::run_with_args(with_prog(args)).await,
         Some(Cmd::Upgrade(args)) => upgrade::run(args).await,
-        Some(Cmd::Service) => service::run(),
     }
 }

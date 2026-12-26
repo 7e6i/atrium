@@ -18,7 +18,6 @@ pub fn home_dir() -> PathBuf {
             return PathBuf::from(home);
         }
     }
-    #[cfg(unix)]
     if let Ok(user) = std::env::var("SUDO_USER") {
         let user = user.trim();
         if !user.is_empty() && user != "root" {
@@ -37,7 +36,6 @@ pub fn home_dir() -> PathBuf {
         }
     }
     std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -84,7 +82,6 @@ pub fn save_channel(channel: &str) -> Result<()> {
 
 /// Current desktop/login user name (for elevating with a native auth dialog).
 pub fn current_username() -> Option<String> {
-    #[cfg(unix)]
     if let Ok(output) = std::process::Command::new("id").arg("-un").output() {
         if output.status.success() {
             let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -95,7 +92,6 @@ pub fn current_username() -> Option<String> {
     }
     std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
-        .or_else(|_| std::env::var("USERNAME"))
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())

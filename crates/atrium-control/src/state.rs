@@ -64,17 +64,10 @@ pub fn path_basename(path: &str) -> String {
 }
 
 pub fn home_dir() -> Option<PathBuf> {
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return Some(PathBuf::from(home));
-        }
-    }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        if !profile.trim().is_empty() {
-            return Some(PathBuf::from(profile));
-        }
-    }
-    None
+    std::env::var("HOME")
+        .ok()
+        .filter(|home| !home.trim().is_empty())
+        .map(PathBuf::from)
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
@@ -83,7 +76,7 @@ pub fn expand_tilde(path: &str) -> PathBuf {
             return home;
         }
     }
-    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+    if let Some(rest) = path.strip_prefix("~/") {
         if let Some(home) = home_dir() {
             return home.join(rest);
         }
@@ -93,16 +86,13 @@ pub fn expand_tilde(path: &str) -> PathBuf {
 
 /// Canonicalized comparison key for volume paths (mirrors the Python backend).
 pub fn path_key(path: &str) -> String {
-    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    let trimmed = path.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return String::new();
     }
     let expanded = expand_tilde(trimmed);
     let resolved = std::fs::canonicalize(&expanded).unwrap_or_else(|_| {
-        if let Some(rest) = trimmed
-            .strip_prefix("~/")
-            .or_else(|| trimmed.strip_prefix("~\\"))
-        {
+        if let Some(rest) = trimmed.strip_prefix("~/") {
             home_dir()
                 .map(|h| h.join(rest))
                 .unwrap_or_else(|| expanded.clone())
@@ -110,10 +100,7 @@ pub fn path_key(path: &str) -> String {
             expanded.clone()
         }
     });
-    resolved
-        .to_string_lossy()
-        .trim_end_matches(['/', '\\'])
-        .to_string()
+    resolved.to_string_lossy().trim_end_matches('/').to_string()
 }
 
 pub fn host_from_headers(headers: &axum::http::HeaderMap) -> String {
@@ -176,9 +163,7 @@ pub fn hostname() -> String {
             return name.split('.').next().unwrap_or(name).to_string();
         }
     }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "node".to_string())
+    std::env::var("HOSTNAME").unwrap_or_else(|_| "node".to_string())
 }
 
 /// Best-effort Tailscale identity (MagicDNS name + first tailnet IP).

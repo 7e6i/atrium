@@ -825,7 +825,6 @@ fn github_repo() -> String {
 
 fn local_hostname() -> String {
     std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
         .map(|v| v.trim().split('.').next().unwrap_or("").to_string())
         .filter(|v| !v.is_empty())

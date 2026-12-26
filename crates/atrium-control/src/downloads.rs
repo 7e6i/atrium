@@ -26,27 +26,14 @@ pub async fn root_status(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 fn binary_path(state: &AppState, name: &str) -> Option<PathBuf> {
-    let candidates: Vec<PathBuf> = if name == "atrium" {
-        vec![
-            PathBuf::from("/opt/control/bin/atrium"),
-            state.repo_root.join("target/release/atrium"),
-            state.repo_root.join("target/debug/atrium"),
-        ]
-    } else if name == "atrium.exe" {
-        vec![
-            PathBuf::from("/opt/control/bin/windows/atrium.exe"),
-            PathBuf::from("/opt/control/bin/atrium.exe"),
-            state
-                .repo_root
-                .join("target/x86_64-pc-windows-gnu/release/atrium.exe"),
-            state
-                .repo_root
-                .join("target/x86_64-pc-windows-msvc/release/atrium.exe"),
-            state.repo_root.join("target/release/atrium.exe"),
-        ]
-    } else {
+    if name != "atrium" {
         return None;
-    };
+    }
+    let candidates = [
+        PathBuf::from("/opt/control/bin/atrium"),
+        state.repo_root.join("target/release/atrium"),
+        state.repo_root.join("target/debug/atrium"),
+    ];
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -74,7 +61,7 @@ pub async fn download_handler(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Response {
-    if name != "atrium" && name != "atrium.exe" {
+    if name != "atrium" {
         return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found"}))).into_response();
     }
     let Some(candidate) = binary_path(&state, &name) else {
@@ -110,10 +97,8 @@ pub async fn download_handler(
 
 pub async fn download_versions_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let mut downloads = serde_json::Map::new();
-    for name in ["atrium", "atrium.exe"] {
-        let info = binary_path(&state, name).and_then(|p| binary_info(&p));
-        downloads.insert(name.to_string(), info.unwrap_or(Value::Null));
-    }
+    let info = binary_path(&state, "atrium").and_then(|p| binary_info(&p));
+    downloads.insert("atrium".to_string(), info.unwrap_or(Value::Null));
     Json(json!({"downloads": downloads}))
 }
 

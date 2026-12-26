@@ -225,22 +225,10 @@ struct AgentFile {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return Some(PathBuf::from(home));
-        }
-    }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        if !profile.trim().is_empty() {
-            return Some(PathBuf::from(profile));
-        }
-    }
-    if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
-        if !drive.trim().is_empty() || !path.trim().is_empty() {
-            return Some(PathBuf::from(format!("{drive}{path}")));
-        }
-    }
-    None
+    std::env::var("HOME")
+        .ok()
+        .filter(|home| !home.trim().is_empty())
+        .map(PathBuf::from)
 }
 
 fn default_config_path() -> PathBuf {
@@ -257,7 +245,7 @@ fn resolve_config_path(opt: Option<PathBuf>) -> PathBuf {
     match opt {
         Some(p) => {
             let raw = p.to_string_lossy();
-            if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            if let Some(rest) = raw.strip_prefix("~/") {
                 if let Some(home) = home_dir() {
                     return home.join(rest);
                 }
@@ -275,9 +263,7 @@ fn hostname() -> String {
             return name.split('.').next().unwrap_or(name).to_string();
         }
     }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "unknown".to_string())
+    std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string())
 }
 
 fn load_file(path: &Path) -> Result<AgentFile> {
@@ -303,20 +289,10 @@ fn save_file(path: &Path, file: &AgentFile) -> Result<()> {
 }
 
 fn tailscale_identity() -> (String, String) {
-    #[cfg(windows)]
-    let candidates: Vec<std::path::PathBuf> = vec![
-        "tailscale".into(),
-        r"C:\Program Files\Tailscale\tailscale.exe".into(),
-    ];
-    #[cfg(not(windows))]
-    let candidates: Vec<std::path::PathBuf> = vec!["tailscale".into()];
-    let output = candidates.iter().find_map(|bin| {
-        std::process::Command::new(bin)
-            .args(["status", "--json"])
-            .output()
-            .ok()
-    });
-    let Some(output) = output else {
+    let output = std::process::Command::new("tailscale")
+        .args(["status", "--json"])
+        .output();
+    let Ok(output) = output else {
         return (String::new(), String::new());
     };
     if !output.status.success() {
@@ -665,87 +641,9 @@ fn pending_upgrade(desired: &Option<UpgradeRequest>, last: u64) -> Option<Upgrad
         .filter(|request| request.requested_at > last)
 }
 
-/// Restart so the replaced binary is the one running.
-///
-/// Linux relies on systemd (`Restart=always`). On Windows the AtriumNode
-/// service supervisor restarts this child automatically after it exits.
-/// Older scheduled-task installs are repaired/migrated by the installer.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn ensure_windows_run_loop(config_path: &Path) {
-    let Some(dir) = config_path.parent() else {
-        return;
-    };
-    let script = dir.join("run-node.cmd");
-    let Ok(text) = std::fs::read_to_string(&script) else {
-        return;
-    };
-    if text.contains(":loop") && text.contains("goto loop") {
-        return;
-    }
-    let run_line = text
-        .lines()
-        .find(|line| line.contains("--config") && line.contains(" run"))
-        .map(str::trim)
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            let exe = std::env::current_exe()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| "atrium.exe".to_string());
-            let log = dir.join("service.log");
-            format!(
-                "\"{exe}\" --config \"{}\" run >> \"{}\" 2>&1",
-                config_path.display(),
-                log.display()
-            )
-        });
-    let updated = format!(
-        "@echo off\r\ncd /d \"{}\"\r\n:loop\r\n{}\r\nping -n 3 127.0.0.1 >NUL\r\ngoto loop\r\n",
-        dir.display(),
-        run_line
-    );
-    if std::fs::write(&script, updated).is_ok() {
-        println!("updated {} with restart loop", script.display());
-    }
-}
-
-fn restart_after_upgrade(config_path: &Path) -> ! {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-
-        let exe = std::env::current_exe()
-            .map(|p| {
-                let text = p.to_string_lossy().to_string();
-                text.strip_suffix(" (deleted)").unwrap_or(&text).to_string()
-            })
-            .unwrap_or_else(|_| "atrium.exe".to_string());
-        let dir = config_path
-            .parent()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        let helper = format!(
-            "ping -n 6 127.0.0.1 >NUL & tasklist /FI \"IMAGENAME eq atrium.exe\" 2>NUL | find /I \"atrium.exe\" >NUL || start \"\" /D \"{}\" \"{}\" --config \"{}\" run",
-            dir,
-            exe,
-            config_path.display()
-        );
-        let spawn = |flags: u32| {
-            let mut cmd = std::process::Command::new("cmd");
-            cmd.arg("/C").raw_arg(&helper).creation_flags(flags);
-            cmd.spawn()
-        };
-        if spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).is_err()
-            && spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).is_err()
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "ping -n 3 127.0.0.1 >NUL & sc.exe start AtriumNode"])
-                .spawn();
-        }
-    }
-    let _ = config_path;
+/// Restart so the replaced binary is the one running. systemd
+/// (`Restart=always`) starts the new binary after this process exits.
+fn restart_after_upgrade(_config_path: &Path) -> ! {
     println!("restarting to use the new binary");
     std::process::exit(0)
 }
@@ -1205,8 +1103,6 @@ async fn run_agent(
     edge_backends: Vec<String>,
     edge_coordinator_backends: Vec<String>,
 ) -> Result<()> {
-    #[cfg(windows)]
-    ensure_windows_run_loop(&path);
     let client = Client::builder().timeout(Duration::from_secs(10)).build()?;
     let control = file.control_url.trim().trim_end_matches('/').to_string();
     let heartbeat_id = file.id.clone();
