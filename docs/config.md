@@ -112,17 +112,18 @@ and usage.
 Linux, macOS and Windows use system services at boot. Install scripts stage the
 binary without privileges and then prompt for sudo/UAC to run the setup command:
 
-- Linux: `sudo ~/.local/bin/atrium setup` -> systemd units in
+- Linux: `sudo /usr/local/bin/atrium setup` -> systemd units in
   `/etc/systemd/system`.
-- macOS: `sudo ~/.local/bin/atrium setup` -> LaunchDaemons in
+- macOS: `sudo /usr/local/bin/atrium setup` -> LaunchDaemons in
   `/Library/LaunchDaemons`.
 - Windows: elevated `atrium.exe setup` -> `AtriumNode` Windows service and
   `%ProgramData%\atrium` configs.
 
 `atrium components enable|disable|restart` touch services and require
 sudo/Administrator elevation, failing cleanly before changing anything if run
-without it. On Unix, sudo setup uses `SUDO_USER` to keep configuration,
-binaries and data in your home directory and fix their ownership.
+without it. On Unix, service binaries live in `/usr/local/bin`; sudo setup uses
+`SUDO_USER` to keep configuration and data in your home directory and fix their
+ownership.
 
 ## Changing settings later
 

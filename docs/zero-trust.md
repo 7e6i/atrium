@@ -158,7 +158,7 @@ They can run alongside the production components on the same machine.
   a machine without colliding with control (7361), coordinator (7362) or
   storage (7363).
 - macOS: the same `install.sh` installs the universal binary, then
-  `sudo ~/.local/bin/atrium setup` configures components and launchd
+  `sudo /usr/local/bin/atrium setup` configures components and launchd
   LaunchDaemons in `/Library/LaunchDaemons/net.atrium.*.plist` running as the
   invoking user at boot (server needs `rqlited` on PATH). Tauri macOS app build
   via `scripts/build-macos.sh`.
@@ -197,21 +197,21 @@ They can run alongside the production components on the same machine.
   `releases/latest/download/...` now serves those exact bytes; nothing is
   copied or rebuilt. Production never receives an unpromoted main build.
 - Two binaries share the same source:
-  - `~/.local/bin/atrium` — stable channel (GitHub `releases/latest`), used by
+  - `/usr/local/bin/atrium` — stable channel (GitHub `releases/latest`), used by
     production components (`client`, `storage`, `server`).
-  - `~/.local/bin/atrium-dev` — dev channel (`dev-latest` dev release), used by
+  - `/usr/local/bin/atrium-dev` — dev channel (`dev-latest` dev release), used by
     `client-dev`, `storage-dev`, `server-dev` components.
 - `atrium components enable *-dev ...` resolves/records `atrium-dev` in the
   dev service units (set `ATRIUM_DEV_BIN` or run `atrium-dev components ...`
   explicitly); production components always use `atrium`.
-- `atrium upgrade` updates stable `atrium`; run `atrium-dev upgrade` (or
-  `atrium upgrade --channel dev` from the dev binary) to update dev only. The
-  dev channel refuses to overwrite the production binary.
+- `sudo atrium upgrade` updates stable `atrium`; run `sudo atrium-dev upgrade`
+  (or `sudo atrium upgrade --channel dev` from the dev binary) to update dev
+  only. The dev channel refuses to overwrite the production binary.
 - Installers download `atrium-dev` from `dev-latest` when dev components are
   selected (`ATRIUM_DEV_BINARY` / `ATRIUM_DEV_BINARY_URL` overrides; local
   source builds copy the built binary beside `atrium`).
 
-## Migration status / next steps
+## Implementation status / next steps
 
 Already done: zero-trust control mode, opaque vault API, client crate with
 client-side crypto/sync/API/UI, Tauri-compatible local server, component

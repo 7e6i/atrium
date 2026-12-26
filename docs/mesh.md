@@ -80,7 +80,7 @@ key. There is no local UI for this on the node itself.
 - The first server bootstraps rqlite:
 
   ```bash
-  sudo ~/.local/bin/atrium setup --preset server
+  sudo /usr/local/bin/atrium setup --preset server
   ```
 
   The first account created through a client claims the server node and
@@ -89,7 +89,7 @@ key. There is no local UI for this on the node itself.
   the Server tab, or with the same values on the CLI:
 
   ```bash
-  sudo ~/.local/bin/atrium setup --yes --preset server \
+  sudo /usr/local/bin/atrium setup --yes --preset server \
     --mesh-url http://<mesh-url>:7361 --join-token <enrollment-token>
   ```
 

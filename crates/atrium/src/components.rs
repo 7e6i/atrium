@@ -143,6 +143,25 @@ pub(crate) fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub(crate) fn system_bin_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("ATRIUM_BIN_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"));
+        base.join("atrium").join("bin")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/usr/local/bin")
+    }
+}
+
 fn fix_target_ownership(paths: &[PathBuf]) {
     #[cfg(unix)]
     {
@@ -479,53 +498,20 @@ fn run_root(program: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn user_unit_path(name: &str) -> PathBuf {
-    home_dir()
-        .join(".config")
-        .join("systemd")
-        .join("user")
-        .join(format!("{name}.service"))
-}
-
 fn system_unit_path(name: &str) -> PathBuf {
     PathBuf::from(format!("/etc/systemd/system/{name}.service"))
 }
 
-fn run_user_systemctl(args: &[&str]) -> Result<()> {
-    let status = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .status()
-        .context("run systemctl --user")?;
-    if !status.success() {
-        bail!("systemctl --user {} failed with {status}", args.join(" "));
-    }
-    Ok(())
-}
-
 /// Install/update a component as a system-wide systemd unit in
 /// `/etc/systemd/system`, running as the invoking user via `User=`/`Group=`.
-/// The installer runs as root (via sudo), and an existing legacy user unit for
-/// the same component is disabled and removed during the migration.
 fn install_system_unit(name: &str, content: &str) -> Result<bool> {
     if !cfg!(target_os = "linux") || systemd_no_service() {
         return Ok(false);
     }
     let unit = format!("{name}.service");
-    let user_path = user_unit_path(name);
     let sys_path = system_unit_path(name);
     if !systemd_available() {
         return Ok(false);
-    }
-    // Migrate a previous user-scope install to a system unit.
-    if user_path.is_file() {
-        let _ = Command::new("systemctl")
-            .args(["--user", "disable", "--now", &unit])
-            .status();
-        let _ = std::fs::remove_file(&user_path);
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
     }
     let tmp = std::env::temp_dir().join(format!("atrium-{name}.service.{}", std::process::id()));
     std::fs::write(&tmp, content)?;
@@ -545,20 +531,7 @@ fn disable_system_unit(name: &str, remove: bool) -> Result<bool> {
         return Ok(false);
     }
     let unit = format!("{name}.service");
-    let user_path = user_unit_path(name);
     let sys_path = system_unit_path(name);
-    if user_path.is_file() {
-        let _ = Command::new("systemctl")
-            .args(["--user", "disable", "--now", &unit])
-            .status();
-        if remove {
-            let _ = std::fs::remove_file(&user_path);
-            let _ = Command::new("systemctl")
-                .args(["--user", "daemon-reload"])
-                .status();
-        }
-        return Ok(true);
-    }
     if !systemd_available() {
         return Ok(false);
     }
@@ -575,10 +548,6 @@ fn restart_system_unit(name: &str) -> Result<bool> {
         return Ok(false);
     }
     let unit = format!("{name}.service");
-    if user_unit_path(name).is_file() {
-        run_user_systemctl(&["restart", &unit])?;
-        return Ok(true);
-    }
     if !systemd_available() {
         return Ok(false);
     }
@@ -633,7 +602,7 @@ fn component_exe(dev: bool) -> Result<String> {
                 return Ok(path.trim().to_string());
             }
         }
-        let candidate = home_dir().join(".local").join("bin").join(component_binary_name(true));
+        let candidate = system_bin_dir().join(component_binary_name(true));
         if candidate.is_file() {
             return Ok(candidate.to_string_lossy().to_string());
         }
@@ -655,7 +624,7 @@ fn component_exe(dev: bool) -> Result<String> {
             return Ok(path.trim().to_string());
         }
     }
-    let candidate = home_dir().join(".local").join("bin").join(component_binary_name(false));
+    let candidate = system_bin_dir().join(component_binary_name(false));
     if candidate.is_file() {
         return Ok(candidate.to_string_lossy().to_string());
     }
@@ -721,7 +690,6 @@ fn install_gui_launcher(dev: bool) -> Result<()> {
     let suffix = if dev { "-dev" } else { "" };
     let app_name = if dev { "Atrium Dev" } else { "Atrium" };
     let port = if dev { 7460 } else { 7360 };
-    let service = format!("atrium-client{suffix}.service");
     let bin_dir = home_dir().join(".local").join("bin");
     let apps_dir = home_dir().join(".local").join("share").join("applications");
     let icon_dir = home_dir().join(".local").join("share").join("icons").join("hicolor").join("180x180").join("apps");
@@ -735,7 +703,7 @@ fn install_gui_launcher(dev: bool) -> Result<()> {
         "if [ -x \"$HOME/.local/bin/atrium-gui\" ]; then\n  exec \"$HOME/.local/bin/atrium-gui\"\nfi\n".to_string()
     };
     let script = format!(
-        "#!/bin/sh\nsystemctl --user start {service} >/dev/null 2>&1 || true\nfor i in $(seq 1 40); do\n  curl -sf --max-time 1 http://127.0.0.1:{port}/api/client/health >/dev/null 2>&1 && break\n  sleep 0.25\ndone\n{gui_exec}exec xdg-open http://127.0.0.1:{port}/\n"
+        "#!/bin/sh\nfor i in $(seq 1 40); do\n  curl -sf --max-time 1 http://127.0.0.1:{port}/api/client/health >/dev/null 2>&1 && break\n  sleep 0.25\ndone\n{gui_exec}exec xdg-open http://127.0.0.1:{port}/\n"
     );
     std::fs::write(&launcher, script)?;
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
@@ -872,16 +840,7 @@ pub(crate) fn enable_client(args: Vec<OsString>, dev: bool) -> Result<()> {
         println!("Generated new client key {id}. Run `atrium client key backup` to back it up.");
     }
     let (user, home) = current_user_home();
-    let bin_dir = Path::new(&key_path)
-        .parent()
-        .map(|_| {
-            home_dir()
-                .join(".local")
-                .join("bin")
-                .to_string_lossy()
-                .to_string()
-        })
-        .unwrap_or_else(|| home.clone());
+    let bin_dir = system_bin_dir().to_string_lossy().to_string();
     let exe = component_exe(dev)?;
     let exec = format!("{exe} client --config {} run", config_path.display());
     let unit = format!(
@@ -1010,7 +969,7 @@ pub(crate) fn enable_storage(args: Vec<OsString>, dev: bool) -> Result<()> {
         existing.expect("existing storage config")
     };
     let (user, home) = current_user_home();
-    let bin_dir = home_dir().join(".local").join("bin").to_string_lossy().to_string();
+    let bin_dir = system_bin_dir().to_string_lossy().to_string();
     let exe = component_exe(dev)?;
     let exec = format!("{exe} storage run --config {}", path.display());
     let unit = format!(
@@ -1242,7 +1201,7 @@ pub(crate) fn enable_server(args: Vec<OsString>, dev: bool) -> Result<()> {
     rqlite_args.push(rqlite_dir.to_string_lossy().to_string());
     let (user, home) = current_user_home();
     let exe = component_exe(dev)?;
-    let bin_dir = home_dir().join(".local").join("bin").to_string_lossy().to_string();
+    let bin_dir = system_bin_dir().to_string_lossy().to_string();
     let rqlite_exec = format!("{} {}", rqlited, shell_quote_args(&rqlite_args));
     let rqlite_unit_name = if dev { "atrium-rqlited-dev" } else { "atrium-rqlited" };
     let server_unit_name = if dev { "atrium-server-dev" } else { "atrium-server" };
@@ -1327,9 +1286,10 @@ fn find_rqlited() -> Result<String> {
     }
     #[allow(unused_mut)]
     let mut candidates = vec![
-        home_dir().join(".local").join("bin").join("rqlited"),
+        system_bin_dir().join("rqlited"),
         PathBuf::from("/usr/local/bin/rqlited"),
         PathBuf::from("/usr/bin/rqlited"),
+        PathBuf::from("/opt/homebrew/bin/rqlited"),
     ];
     #[cfg(windows)]
     if let Ok(pd) = std::env::var("ProgramData") {

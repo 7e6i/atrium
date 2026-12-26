@@ -43,7 +43,7 @@ tokens.
   releases to tags/manual promotion so every test commit does not update the
   family mesh.
 - Developer guide rule: never copy `target/release/atrium` over
-  `~/.local/bin/atrium`; run `target/debug/atrium` or a separately installed
+  `/usr/local/bin/atrium`; run `target/debug/atrium` or a separately installed
   dev binary/channel.
 
 ## Manual test matrix

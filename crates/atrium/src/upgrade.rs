@@ -37,23 +37,12 @@ fn restart_service(no_restart: bool, channel: &str) {
     {
         let dev = channel.eq_ignore_ascii_case("dev");
         let suffix = if dev { "-dev" } else { "" };
-        let home = std::env::var("HOME").unwrap_or_default();
-        let user_unit_dir = std::path::PathBuf::from(&home)
-            .join(".config/systemd/user");
         let mut restarted = Vec::new();
         let mut manual = Vec::new();
         for role in ["server", "storage", "client", "rqlited"] {
             let unit = format!("atrium-{role}{suffix}.service");
-            let user_unit = user_unit_dir.join(&unit);
             let system_unit = std::path::Path::new("/etc/systemd/system").join(&unit);
-            if user_unit.is_file() {
-                let ok = std::process::Command::new("systemctl")
-                    .args(["--user", "restart", &unit])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if ok { restarted.push(unit); } else { manual.push(unit); }
-            } else if system_unit.is_file() {
+            if system_unit.is_file() {
                 let mut cmd = if unsafe { libc_geteuid() } == 0 {
                     std::process::Command::new("systemctl")
                 } else {
@@ -69,8 +58,7 @@ fn restart_service(no_restart: bool, channel: &str) {
             println!("Restarted: {}", restarted.join(", "));
         }
         if !manual.is_empty() {
-            println!("Upgrade complete. Restart manually: systemctl {} restart {}",
-                if dev { "--user" } else { "sudo" }, manual.join(" "));
+            println!("Upgrade complete. Restart manually: sudo systemctl restart {}", manual.join(" "));
         }
         if restarted.is_empty() && manual.is_empty() {
             println!("Upgrade complete. No component service units were found; restart the node however you started it.");
@@ -111,6 +99,10 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     if args.restart_only {
         restart_service(args.no_restart, &channel);
         return Ok(());
+    }
+    #[cfg(unix)]
+    if !atrium_server::version::current_binary_writable() {
+        bail!("Atrium is installed as a system binary. Update it with: sudo atrium upgrade");
     }
     if channel == "dev" && !atrium_server::version::is_dev_binary() && args.url.is_none() {
         bail!("the dev channel must be updated with the atrium-dev binary; refusing to overwrite the production atrium binary");

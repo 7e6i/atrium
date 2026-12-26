@@ -8,7 +8,7 @@ unowned (`default`) server node.
 
 ## 1. Install the server
 
-On the always-on machine, install the binary without sudo:
+On the always-on machine, run the installer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
@@ -17,14 +17,14 @@ curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
 Then run the explicit privileged setup step:
 
 ```sh
-sudo ~/.local/bin/atrium setup
+sudo /usr/local/bin/atrium setup
 ```
 
 Choose the **Server** preset (or answer the component prompts so Server and
 Storage are yes, Client/GUI are no). You can also be explicit:
 
 ```sh
-sudo ~/.local/bin/atrium setup --preset server
+sudo /usr/local/bin/atrium setup --preset server
 ```
 
 No owner is needed for a server install. `atrium setup` writes configs as the
@@ -39,7 +39,7 @@ admin account; run the generated command on the new machine (or pass the same
 values yourself):
 
 ```sh
-sudo ~/.local/bin/atrium setup --yes --preset server \
+sudo /usr/local/bin/atrium setup --yes --preset server \
   --mesh-url http://primary.tailnet.ts.net:7361 --join-token <enrollment-token>
 ```
 
@@ -49,11 +49,11 @@ the existing mesh metadata automatically. Promote it to a voting member from
 
 ## 2. Install the client and GUI
 
-On the laptop/desktop, again install the binary without sudo, then run setup:
+On the laptop/desktop, run the same installer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
-sudo ~/.local/bin/atrium setup
+sudo /usr/local/bin/atrium setup
 ```
 
 Choose the **Client** preset. When it asks for the server URL, enter the
@@ -66,9 +66,10 @@ setup binds the client to the mesh account.
 
 ### macOS and Windows
 
-macOS uses the same `install.sh` (it downloads `atrium-macos-universal`) and
-then prompts for sudo to run setup. Windows stages `atrium.exe` with
-`install.ps1` and prompts for UAC to run setup:
+macOS uses the same `install.sh` (when a macOS build asset is available) and
+then prompts for sudo to install `/usr/local/bin/atrium` and run setup. Windows
+stages `atrium.exe` and prompts for UAC to install it under
+`%ProgramData%\atrium\bin` and run setup:
 
 ```powershell
 irm https://raw.githubusercontent.com/7e6i/atrium/main/install.ps1 | iex

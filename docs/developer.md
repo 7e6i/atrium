@@ -94,7 +94,7 @@ three nodes.
    `tailscale serve --bg --https=443 http://127.0.0.1:7361` and
    `tailscale serve --bg --tcp=7362 tcp://127.0.0.1:7362`.
 2. On each additional server machine, install the binary and join with
-   `sudo ~/.local/bin/atrium setup --preset server --mesh-url http://<mesh>:7361
+   `sudo /usr/local/bin/atrium setup --preset server --mesh-url http://<mesh>:7361
    --join-token <enrollment-token> --location <place>` (unique location per machine,
    e.g. `home-apartment`, `brother-house`, `cousin-house`). Use the **Add
    server** dialog in the Server tab to copy the filled-in command.
@@ -126,9 +126,9 @@ three nodes.
   (`-dirty` when the tree has changes) and the `dev` channel. It never reports
   the Cargo package version.
 - Never copy `target/release/atrium` over an installed release at
-  `~/.local/bin/atrium`. Iterate in the repo, push, and let the release workflow
+  `/usr/local/bin/atrium`. Iterate in the repo, push, and let the release workflow
   publish. Installed nodes auto-upgrade from stable releases in the background;
-  `atrium upgrade` is the immediate manual path. That keeps the installed
+  `sudo atrium upgrade` is the immediate manual path. That keeps the installed
   binary on a CalVer and the navbar release chip meaningful.
 - Calendar versioning is `YYYY.MM.DD.NNN` in **UTC**: the date rolls at 00:00 UTC
   and `N` counts builds within that UTC day, so it resets to 1 on the first
@@ -137,9 +137,9 @@ three nodes.
 
 ## 5.5 Services / headless install
 
-- **Linux:** `install.sh` stages `atrium` into `~/.local/bin` (or
-  `$ATRIUM_BIN_DIR`), then `sudo atrium setup` configures the selected
-  components and installs system-wide systemd units under
+- **Linux:** `install.sh` stages `atrium`, installs it into `/usr/local/bin`
+  (or `$ATRIUM_BIN_DIR`), then `sudo /usr/local/bin/atrium setup` configures
+  the selected components and installs system-wide systemd units under
   `/etc/systemd/system` (the units run as the installing user, `User=...`).
   They start at boot without a login session. Additional servers join rqlited
   with `-raft-non-voter` by default via

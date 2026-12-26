@@ -17,12 +17,12 @@ Metadata lives in **rqlite** (Raft-replicated SQLite); snapshots live in
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
 ```
 
-The script installs the binary into `~/.local/bin` and then prompts for sudo to
-run `atrium setup` (components + system services). If sudo is cancelled, finish
-later with:
+The script installs the binary into `/usr/local/bin` and then prompts for sudo
+to run `atrium setup` (components + system services). If sudo is cancelled,
+finish later with:
 
 ```bash
-sudo ~/.local/bin/atrium setup
+sudo /usr/local/bin/atrium setup
 ```
 
 **Windows** (PowerShell; no Administrator required for the binary stage)
@@ -39,7 +39,7 @@ later from an elevated PowerShell:
 & "$env:LOCALAPPDATA\atrium\bin\atrium.exe" setup
 ```
 
-On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
+On Linux, `sudo /usr/local/bin/atrium setup` offers independent components:
 
 - **Client** (default on) — local data key, client-side encryption/decryption,
   sync and local UI on `http://127.0.0.1:7360`.
@@ -53,12 +53,12 @@ On Linux, `sudo ~/.local/bin/atrium setup` offers independent components:
   `--components server,storage` select them; first server bootstraps a mesh,
   additional servers require a per-admin enrollment token from the Server tab.
 
-The install scripts only stage the binary without privileges: `install.sh`
-(Linux and macOS) and `install.ps1` (Windows), then prompt for sudo/UAC to run
-setup. The explicit `sudo /path/to/atrium setup` step (or elevated
-`atrium.exe setup` on Windows) writes component configs as you via
-`SUDO_USER` and installs system services: systemd units on Linux, LaunchDaemons
-on macOS, and the `AtriumNode` Windows service. Component commands that manage
+The install scripts stage the binary without privileges, then prompt for
+sudo/UAC to install the system binary and run setup. The explicit
+`sudo /usr/local/bin/atrium setup` step (or elevated `atrium.exe setup` on
+Windows) writes component configs as you via `SUDO_USER` and installs system
+services: systemd units on Linux, LaunchDaemons on macOS, and the
+`AtriumNode` Windows service. Component commands that manage
 services (`sudo atrium components enable|disable|restart ...`, or elevated on
 Windows) also require elevation and fail cleanly without changing files when
 run without it. The selection is persisted in
@@ -79,9 +79,10 @@ See [`docs/components.md`](docs/components.md) for what each component does and 
 
 Running `client`, `storage` and `server` components report status heartbeats to the control plane; the GUI **Components** tab lists their health, channel/version, volumes and lets admins restart or update them. The same GUI can switch between saved production/dev/remote connections in **Preferences → Connections**.
 
-macOS uses the same `install.sh` as Linux; it downloads the macOS universal
-binary and runs `sudo ~/.local/bin/atrium setup` for LaunchDaemons. Windows
-uses `install.ps1` for the binary and prompts UAC for `atrium.exe setup`.
+macOS uses the same `install.sh` as Linux; it installs the macOS universal
+binary into `/usr/local/bin` and runs `sudo /usr/local/bin/atrium setup` for
+LaunchDaemons. Windows uses `install.ps1` and prompts UAC for `atrium.exe
+setup`.
 
 Releases roll from `main`: every push publishes a tagged dev release (`dev-latest`) with one generic asset per platform; the **Promote Release** workflow just marks a chosen tag as latest stable without copying or rebuilding, and the installed filename (`atrium` vs `atrium-dev`) records the channel. Production components run `atrium` (stable); `*-dev` components run the separately installed `atrium-dev` binary from the dev channel and update independently (`atrium-dev upgrade`). See `docs/zero-trust.md`.
 
@@ -110,7 +111,7 @@ with the mesh URL and per-admin enrollment token from the **Add server** dialog
 in the Server tab (or pass them explicitly):
 
 ```bash
-sudo ~/.local/bin/atrium setup --yes --preset server \
+sudo /usr/local/bin/atrium setup --yes --preset server \
   --mesh-url http://<mesh-host>:7361 --join-token <enrollment-token>
 ```
 
@@ -119,7 +120,7 @@ sudo ~/.local/bin/atrium setup --yes --preset server \
 ```bash
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | ATRIUM_UPGRADE=1 sh
 sudo atrium components restart
-atrium upgrade            # or, from an installed binary; --channel dev for dev builds
+sudo atrium upgrade       # or, from an installed binary; --channel dev for dev builds
 atrium --version          # CalVer, e.g. 2026.12.23.57
 
 # Delete all rqlite mesh metadata so first-run setup can be tested again:

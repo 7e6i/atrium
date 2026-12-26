@@ -129,24 +129,23 @@ All platforms use **system services** at boot. Service operations require
 elevation and fail without it; there is no per-user service fallback and no
 partial configuration.
 
-- **Linux:** `install.sh` without sudo installs the binary only. Then
-  `sudo /path/to/atrium setup` configures components and installs systemd units
-  in `/etc/systemd/system/atrium-*.service`, running as the invoking user
-  through `User=`/`Group=`. Setup preserves the invoking user's home/files via
-  `SUDO_USER` and removes legacy per-user units when installing system units.
-  CLI service commands (`atrium components enable|disable|restart` for
-  service components) require sudo and otherwise fail with a clear “run with
-  sudo” message before changing any files.
-- **macOS:** the same `install.sh` downloads the macOS universal binary into
-  `~/.local/bin` and prompts for sudo to run `atrium setup`, which configures
-  components and installs system LaunchDaemons in
+- **Linux:** `install.sh` installs the binary into `/usr/local/bin` using sudo.
+  Then `sudo /usr/local/bin/atrium setup` configures components and installs
+  systemd units in `/etc/systemd/system/atrium-*.service`, running as the
+  invoking user through `User=`/`Group=`. Setup preserves the invoking user's
+  home/files via `SUDO_USER`. CLI service commands (`atrium components
+  enable|disable|restart` for service components) require sudo and otherwise
+  fail with a clear “run with sudo” message before changing any files.
+- **macOS:** the same `install.sh` installs the macOS universal binary into
+  `/usr/local/bin` and prompts for sudo to run `/usr/local/bin/atrium setup`,
+  which configures components and installs system LaunchDaemons in
   `/Library/LaunchDaemons/net.atrium.*.plist`. Component service commands also
   require sudo and fail cleanly otherwise.
-- **Windows:** `install.ps1` stages the binary under
-  `%LOCALAPPDATA%\atrium\bin` without admin rights and prompts UAC to run
-  `atrium.exe setup`, which writes configs/service metadata under
-  `%ProgramData%\atrium` and installs/starts the `AtriumNode` Windows service.
-  Component service commands also require an elevated PowerShell.
+- **Windows:** `install.ps1` stages the binary and prompts UAC to run
+  `atrium.exe setup`, which installs `%ProgramData%\atrium\bin\atrium.exe`,
+  writes configs/service metadata under `%ProgramData%\atrium`, and
+  installs/starts the `AtriumNode` Windows service. Component service commands
+  also require an elevated PowerShell.
 
 Change components later with:
 

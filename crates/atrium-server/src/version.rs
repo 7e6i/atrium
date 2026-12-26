@@ -410,6 +410,34 @@ pub fn current_binary_path() -> Result<PathBuf, String> {
     Ok(PathBuf::from(cleaned))
 }
 
+/// Whether this process can replace its own binary. System-wide installs are
+/// root-owned and require `sudo atrium upgrade` instead of background updates.
+pub fn current_binary_writable() -> bool {
+    #[cfg(not(unix))]
+    {
+        true
+    }
+    #[cfg(unix)]
+    {
+        let Ok(exe) = current_binary_path() else {
+            return false;
+        };
+        let dir = exe.parent().unwrap_or_else(|| std::path::Path::new("/"));
+        let probe = dir.join(format!(".atrium-write-check-{}", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&probe);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 /// Download the latest stable release binary and replace the running executable.
 pub async fn replace_current_binary(repo: &str) -> Result<PathBuf, String> {
     replace_current_binary_channel(repo, &runtime_channel()).await

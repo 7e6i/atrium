@@ -24,17 +24,17 @@ it into the binary, and tags the release.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sh
-sudo ~/.local/bin/atrium setup --preset server
+sudo /usr/local/bin/atrium setup --preset server
 ```
 
-`install.sh` only stages the binary into `~/.local/bin` and then runs
-`sudo atrium setup`. Choose the Server preset for the first server; setup
+`install.sh` stages the binary without privileges, installs it into
+`/usr/local/bin` with sudo, and then runs `sudo /usr/local/bin/atrium setup`. Choose the Server preset for the first server; setup
 writes component configs and installs system services, and the first account
 created through a client claims the mesh. To join an existing mesh as an
 additional server, use the command from the Server tab's **Add server** dialog:
 
 ```bash
-sudo ~/.local/bin/atrium setup --yes --preset server \
+sudo /usr/local/bin/atrium setup --yes --preset server \
   --mesh-url http://<mesh-host>:7361 --join-token <enrollment-token>
 ```
 
@@ -59,8 +59,8 @@ curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh \
   | ATRIUM_UPGRADE=1 sh
 
 # Or from an installed binary:
-atrium upgrade
-atrium upgrade --repo 7e6i/atrium
+sudo atrium upgrade
+sudo atrium upgrade --repo 7e6i/atrium
 ```
 
 `atrium --version` confirms the installed version.

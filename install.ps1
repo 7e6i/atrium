@@ -1,7 +1,8 @@
 # Atrium Windows binary installer (no Administrator required to stage).
 #
-# Stages atrium.exe into %LOCALAPPDATA%\atrium\bin, then asks for UAC
-# elevation to run `atrium.exe setup` (components + AtriumNode Windows service).
+# Stages atrium.exe in %LOCALAPPDATA%\atrium\bin, then asks for UAC elevation
+# to run `atrium.exe setup`, which installs it to %ProgramData%\atrium\bin and
+# registers the system-wide AtriumNode service.
 # If elevation is cancelled or ATRIUM_SKIP_SETUP=1, run setup later from an
 # elevated PowerShell:
 #

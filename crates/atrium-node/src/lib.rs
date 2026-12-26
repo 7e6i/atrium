@@ -2911,6 +2911,14 @@ async fn auto_upgrade_loop(state: AppState) {
         });
         return;
     }
+    if !atrium_server::version::current_binary_writable() {
+        state.runtime.lock().await.auto_upgrade = json!({
+            "enabled": false,
+            "state": "manual",
+            "reason": "system binary requires sudo atrium upgrade",
+        });
+        return;
+    }
     let node_id = state.runtime.lock().await.file.id.clone();
     let interval = 10 * 60 + (stable_hash(&node_id) % 120) as u64;
     let initial = 60 + (stable_hash(&node_id) % 240) as u64;

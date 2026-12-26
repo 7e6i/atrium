@@ -1,8 +1,9 @@
 //! Privileged setup command (`sudo atrium setup`).
 //!
-//! Mirrors the Tailscale model: the installer only stages the user-local
-//! binary; this command is the explicit sudo step that writes component
-//! configs as the invoking user and installs/enables system services.
+//! The installer stages the binary without privileges; this command is the
+//! explicit sudo step that installs the binary into the system bin, writes
+//! component configs as the invoking user, and installs/enables system
+//! services.
 
 use crate::components;
 use anyhow::{bail, Context, Result};
@@ -215,18 +216,38 @@ fn target_home() -> PathBuf {
 }
 
 fn target_bin_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let base = std::env::var("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"))
-            .join("atrium");
-        base.join("bin")
+    components::system_bin_dir()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn init_unix_env() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_dir = target_bin_dir();
+    std::fs::create_dir_all(&bin_dir)?;
+    let current = std::env::current_exe()?;
+    let current_name = current
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("atrium");
+    let bin_name = if current_name.starts_with("atrium-dev") {
+        "atrium-dev"
+    } else {
+        "atrium"
+    };
+    let prod_exe = bin_dir.join(bin_name);
+    if current != prod_exe {
+        let tmp = prod_exe.with_extension(format!("new-{}", std::process::id()));
+        std::fs::copy(&current, &tmp)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &prod_exe)?;
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        target_home().join(".local").join("bin")
+    if bin_name == "atrium" {
+        std::env::set_var("ATRIUM_PROD_BIN", &prod_exe);
+    } else {
+        std::env::set_var("ATRIUM_DEV_BIN", &prod_exe);
     }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -274,6 +295,7 @@ fn init_windows_env() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn chown_target(path: &Path) {
     #[cfg(unix)]
     {
@@ -321,7 +343,6 @@ fn ensure_dev_binary() -> Result<()> {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
             }
-            chown_target(&target);
             return Ok(());
         }
     }
@@ -353,7 +374,6 @@ fn ensure_dev_binary() -> Result<()> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
     std::fs::rename(&tmp, &target)?;
-    chown_target(&target);
     Ok(())
 }
 
@@ -490,7 +510,6 @@ fn ensure_rqlited() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
         let _ = std::fs::remove_dir_all(&tmp);
-        chown_target(&target);
         println!("Installed {}", target.display());
         return Ok(());
     }
@@ -523,6 +542,8 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     require_root()?;
     #[cfg(target_os = "windows")]
     init_windows_env()?;
+    #[cfg(not(target_os = "windows"))]
+    init_unix_env()?;
 
     let interactive = !opts.yes && std::io::stdin().is_terminal();
     let sel = if let Some(list) = opts.components.as_deref() {
@@ -1109,21 +1130,6 @@ fn write_launchd_daemon(
     }
     xml.push_str("</dict></plist>\n");
 
-    let uid = Command::new("id")
-        .args(["-u", user])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "0".to_string());
-    // Remove a previous user-scope agent for this label if one exists.
-    let _ = Command::new("launchctl")
-        .args(["bootout", &format!("gui/{uid}/{label}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::fs::remove_file(home.join("Library").join("LaunchAgents").join(format!("{label}.plist")));
-
     let target = PathBuf::from(format!("/Library/LaunchDaemons/{label}.plist"));
     std::fs::write(&target, xml)?;
     #[cfg(unix)]
@@ -1163,7 +1169,7 @@ fn write_launchd_daemon(
 
 #[cfg(target_os = "macos")]
 fn install_launchd_services(sel: Selection, home: &Path, host: &str, user: &str) -> Result<()> {
-    let bin_dir = home.join(".local").join("bin");
+    let bin_dir = target_bin_dir();
     let prod = bin_dir.join("atrium");
     let dev = bin_dir.join("atrium-dev");
     let rqlited = rqlited_path().ok_or_else(|| anyhow::anyhow!("rqlited not found; install rqlite or set ATRIUM_RQLITED_BIN"))?;
