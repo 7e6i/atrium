@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Runtime state and secrets
+node/node.json
+app/data/
+*.log
+*.pid
+
+# Tests / scratch
+.pytest_cache/

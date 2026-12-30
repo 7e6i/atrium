@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Atrium · Mesh Console</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230d1117'/%3E%3Cpath d='M18 44V20h10c6 0 10 3.4 10 8.8 0 4.3-2.5 7.3-6.8 8.3L39 44h-8l-6-6.4V44H18zm7-11h3c2.3 0 3.7-1.2 3.7-3.2S30.3 26.5 28 26.5h-3V33z' fill='%235eead4'/%3E%3Ccircle cx='46' cy='42' r='4' fill='%23fbbf24'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/vendor/xterm.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-a"></div>
+    <div class="ambient ambient-b"></div>
+
+    <!-- ================= AUTH ================= -->
+    <div id="auth-screen" class="auth-screen hidden">
+      <div class="auth-brand">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="1" y="1" width="46" height="46" rx="13" stroke="currentColor" stroke-opacity=".18" />
+              <path d="M13 34V14h8c5 0 8.2 2.8 8.2 7.2 0 3.5-2 6-5.6 6.8L29 34h-6.4l-5-5.3V34H13zm5.8-9h2.4c2 0 3.2-1 3.2-2.7s-1.2-2.6-3.2-2.6h-2.4V25z" fill="currentColor" />
+              <circle cx="35" cy="31" r="3.4" fill="#fbbf24" />
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">Atrium</div>
+            <div class="brand-sub">Mesh console</div>
+          </div>
+        </div>
+        <h1 class="auth-headline">Own the computers.<br /><span>Share the capacity.</span></h1>
+        <p class="auth-lead">A mesh is one admin’s collection of nodes. Invite guests with scoped access and let them provision containers and VMs without managing anyone else’s infrastructure.</p>
+        <div class="auth-points">
+          <span>◈ Nodes belong to one mesh</span>
+          <span>⬡ Guests get explicit permissions</span>
+          <span>▣ Workloads stay inside instances</span>
+        </div>
+      </div>
+      <div class="auth-card">
+        <div id="auth-message" class="banner error hidden"></div>
+
+        <form id="setup-form" class="auth-form hidden">
+          <h2>Create your mesh</h2>
+          <p class="panel-sub">You are the owner. You can add nodes and invite guests afterwards.</p>
+          <div class="field"><label for="setup-mesh">Mesh name</label><input id="setup-mesh" type="text" placeholder="My home lab" autocomplete="off" required /></div>
+          <div class="field"><label for="setup-name">Your name</label><input id="setup-name" type="text" placeholder="Alex" autocomplete="name" required /></div>
+          <div class="field"><label for="setup-email">Owner email</label><input id="setup-email" type="email" placeholder="you@example.com" autocomplete="username" required /></div>
+          <div class="field"><label for="setup-password">Password</label><input id="setup-password" type="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required /></div>
+          <button class="btn primary big" type="submit">Create mesh</button>
+        </form>
+
+        <form id="login-form" class="auth-form hidden">
+          <h2>Sign in</h2>
+          <p class="panel-sub" id="login-sub">Welcome back to your mesh.</p>
+          <div class="field"><label for="login-email">Email</label><input id="login-email" type="email" placeholder="you@example.com" autocomplete="username" required /></div>
+          <div class="field"><label for="login-password">Password</label><input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required /></div>
+          <button class="btn primary big" type="submit">Sign in</button>
+        </form>
+
+        <form id="invite-form" class="auth-form hidden">
+          <div class="eyebrow">YOU’RE INVITED</div>
+          <h2 id="invite-title">Join a mesh</h2>
+          <p class="panel-sub" id="invite-sub">Create a guest account on this mesh.</p>
+          <div class="field"><label for="invite-name">Display name</label><input id="invite-name" type="text" placeholder="Your name" autocomplete="name" required /></div>
+          <div class="field"><label for="invite-email">Email</label><input id="invite-email" type="email" placeholder="you@example.com" autocomplete="username" required /></div>
+          <div class="field"><label for="invite-password">Choose a password</label><input id="invite-password" type="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required /></div>
+          <button class="btn primary big" type="submit">Accept invite</button>
+        </form>
+
+        <div id="invite-error" class="hidden">
+          <h2>Invite unavailable</h2>
+          <p class="panel-sub" id="invite-error-text">This invite is invalid or has expired.</p>
+          <button id="invite-back-btn" class="btn subtle" type="button">Go to sign in</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= APP ================= -->
+    <div id="app-screen" class="hidden">
+      <div class="app">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none">
+                <rect x="1" y="1" width="46" height="46" rx="13" stroke="currentColor" stroke-opacity=".18" />
+                <path d="M13 34V14h8c5 0 8.2 2.8 8.2 7.2 0 3.5-2 6-5.6 6.8L29 34h-6.4l-5-5.3V34H13zm5.8-9h2.4c2 0 3.2-1 3.2-2.7s-1.2-2.6-3.2-2.6h-2.4V25z" fill="currentColor" />
+                <circle cx="35" cy="31" r="3.4" fill="#fbbf24" />
+              </svg>
+            </div>
+            <div>
+              <div class="brand-name" id="mesh-name">Atrium</div>
+              <div class="brand-sub" id="mesh-sub">Mesh console</div>
+            </div>
+          </div>
+          <nav class="app-nav" id="app-nav">
+            <button class="nav-tab active" data-view="instances" type="button">Instances</button>
+            <button class="nav-tab owner-only" data-view="nodes" type="button">Nodes</button>
+            <button class="nav-tab owner-only" data-view="guests" type="button">Guests</button>
+          </nav>
+          <div class="topbar-right">
+            <div class="user-chip" id="user-chip">
+              <span class="user-avatar" id="user-avatar">?</span>
+              <span class="user-meta"><strong id="user-name">—</strong><small id="user-role">—</small></span>
+            </div>
+            <button id="refresh-btn" class="icon-btn" type="button" title="Refresh" aria-label="Refresh">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4"/></svg>
+            </button>
+            <button id="logout-btn" class="btn subtle small" type="button">Sign out</button>
+          </div>
+        </header>
+
+        <div id="error-banner" class="banner error hidden"></div>
+
+        <!-- ===== INSTANCES VIEW ===== -->
+        <section id="view-instances" class="view">
+          <section class="hero">
+            <div class="hero-copy">
+              <div class="eyebrow" id="hero-eyebrow">YOUR MESH · YOUR RULES</div>
+              <h1>Provision a little slice<br /><span>of the mesh.</span></h1>
+              <p id="hero-copy-text">Spin up lightweight system containers or full virtual machines on nodes in this mesh.</p>
+            </div>
+            <button id="new-instance-btn" class="btn primary big" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              New instance
+            </button>
+          </section>
+
+          <section class="stats-grid">
+            <article class="stat-card">
+              <div class="stat-top"><span class="stat-label">Instances</span><span class="stat-icon">⬡</span></div>
+              <div class="stat-value"><span id="stat-instances">–</span><span class="stat-unit" id="stat-running">—</span></div>
+              <div class="pill-row" id="stat-kind-pills">
+                <span class="mini-pill"><span class="mini-dot teal"></span><span id="stat-containers">0</span> containers</span>
+                <span class="mini-pill"><span class="mini-dot amber"></span><span id="stat-vms">0</span> VMs</span>
+              </div>
+              <div class="stat-foot" id="stat-owner-foot">—</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span class="stat-label" id="stat-role-label">Role</span><span class="stat-icon">◈</span></div>
+              <div class="stat-value"><span id="stat-role">–</span></div>
+              <div class="stat-foot" id="stat-role-foot">—</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span class="stat-label">Nodes online</span><span class="stat-icon">▣</span></div>
+              <div class="stat-value"><span id="stat-nodes">–</span></div>
+              <div class="stat-foot" id="stat-nodes-foot">—</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span class="stat-label">Mesh</span><span class="stat-icon">✧</span></div>
+              <div class="stat-value" style="font-size:20px"><span id="stat-mesh">–</span></div>
+              <div class="stat-foot" id="stat-mesh-foot">—</div>
+            </article>
+          </section>
+
+          <section class="panel instances-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Instances</h2>
+                <p class="panel-sub" id="instances-sub">Loading…</p>
+              </div>
+              <div class="panel-actions">
+                <button id="new-instance-btn-2" class="btn subtle" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                  New instance
+                </button>
+              </div>
+            </div>
+            <div id="instances-empty" class="empty hidden">
+              <div class="empty-art">◌</div>
+              <h3>No instances yet</h3>
+              <p id="empty-copy">Create a system container for something light, or a VM when you want a full isolated machine.</p>
+              <button id="empty-create-btn" class="btn primary" type="button">Create your first instance</button>
+            </div>
+            <div id="instances-grid" class="instance-grid"></div>
+          </section>
+
+          <section class="bottom-grid two">
+            <article class="panel compact">
+              <div class="panel-head"><div><h3>Your access</h3><p class="panel-sub">What this account can do on the mesh</p></div></div>
+              <div id="permissions-list" class="permission-list"></div>
+            </article>
+            <article class="panel compact">
+              <div class="panel-head"><div><h3>Good to know</h3><p class="panel-sub">Atrium model</p></div></div>
+              <ul class="tips">
+                <li><strong>The mesh admin</strong> owns the nodes, networking and entry point.</li>
+                <li><strong>Guests</strong> only get the permissions granted to them and own their own instances.</li>
+                <li>Workloads live inside instances — install Syncthing, restic, Garage or whatever you like.</li>
+              </ul>
+            </article>
+          </section>
+        </section>
+
+        <!-- ===== NODES VIEW (owner) ===== -->
+        <section id="view-nodes" class="view hidden">
+          <section class="hero compact-hero">
+            <div class="hero-copy">
+              <div class="eyebrow">OWNER · INFRASTRUCTURE</div>
+              <h1>Nodes</h1>
+              <p>Machines running the Atrium node agent. The hub reaches each node at its URL using the node’s token.</p>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h2>Add a node</h2><p class="panel-sub">Run <code>node/run.sh</code> on the machine, then paste its URL and token here.</p></div></div>
+            <form id="node-form" class="entity-form">
+              <div class="field"><label for="node-name">Name</label><input id="node-name" type="text" placeholder="home-server" required /></div>
+              <div class="field wide"><label for="node-url">Node URL</label><input id="node-url" type="text" placeholder="http://100.x.y.z:8790" required /></div>
+              <div class="field wide"><label for="node-token">Node token</label><input id="node-token" type="text" placeholder="From node/node.json" required /></div>
+              <div class="field"><label for="node-zone">Zone / label</label><input id="node-zone" type="text" placeholder="home" /></div>
+              <div class="field"><label for="node-ingress">Download budget (Mbps)</label><input id="node-ingress" type="number" min="0" step="1" placeholder="0 = unlimited" /></div>
+              <div class="field"><label for="node-egress">Upload budget (Mbps)</label><input id="node-egress" type="number" min="0" step="1" placeholder="0 = unlimited" /></div>
+              <div class="form-actions"><button class="btn primary" type="submit">Add node</button></div>
+            </form>
+          </section>
+          <section class="panel" style="margin-top:14px">
+            <div class="panel-head"><div><h2>Registered nodes</h2><p class="panel-sub" id="nodes-sub">—</p></div></div>
+            <div id="nodes-empty" class="empty hidden">
+              <div class="empty-art">▣</div>
+              <h3>No nodes yet</h3>
+              <p>Install the node agent on a machine with Incus, then register its URL and token above.</p>
+            </div>
+            <div id="nodes-grid" class="nodes-grid"></div>
+          </section>
+        </section>
+
+        <!-- ===== GUESTS VIEW (owner) ===== -->
+        <section id="view-guests" class="view hidden">
+          <section class="hero compact-hero">
+            <div class="hero-copy">
+              <div class="eyebrow">OWNER · ACCESS</div>
+              <h1>Guests &amp; invites</h1>
+              <p>Invite people to your mesh with scoped permissions. They only see and manage their own instances.</p>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h2>Create an invite</h2><p class="panel-sub">Send the generated link to your guest. They create their own guest account on this mesh.</p></div></div>
+            <form id="invite-create-form" class="invite-create-form">
+              <div class="entity-form">
+                <div class="field"><label for="invite-email-create">Email (optional)</label><input id="invite-email-create" type="email" placeholder="guest@example.com" /></div>
+                <div class="field"><label for="invite-expires">Expires in (hours)</label><input id="invite-expires" type="number" min="1" max="720" step="1" value="72" /></div>
+              </div>
+              <div class="perm-grid">
+                <label class="check-card"><input id="perm-containers" type="checkbox" checked /><span><strong>System containers</strong><small>Lightweight, shared kernel</small></span></label>
+                <label class="check-card"><input id="perm-vms" type="checkbox" /><span><strong>Virtual machines</strong><small>Full KVM guests</small></span></label>
+                <label class="check-card"><input id="perm-console" type="checkbox" checked /><span><strong>Console access</strong><small>Browser shell / serial console</small></span></label>
+                <label class="check-card"><input id="perm-snapshots" type="checkbox" checked /><span><strong>Snapshots</strong><small>Create, restore, delete</small></span></label>
+              </div>
+              <div class="perm-numbers">
+                <div class="field"><label for="perm-max-instances">Max instances</label><input id="perm-max-instances" type="number" min="1" value="2" /></div>
+                <div class="field"><label for="perm-max-cpus">Max vCPUs / instance</label><input id="perm-max-cpus" type="number" min="1" value="2" /></div>
+                <div class="field"><label for="perm-max-memory">Max RAM MiB / instance</label><input id="perm-max-memory" type="number" min="128" step="64" value="2048" /></div>
+                <div class="field"><label for="perm-max-disk">Max disk GiB / instance</label><input id="perm-max-disk" type="number" min="2" value="20" /></div>
+                <div class="field"><label for="perm-total-cpus">Total vCPUs</label><input id="perm-total-cpus" type="number" min="1" value="4" /></div>
+                <div class="field"><label for="perm-total-memory">Total RAM MiB</label><input id="perm-total-memory" type="number" min="128" step="64" value="4096" /></div>
+                <div class="field"><label for="perm-total-disk">Total disk GiB</label><input id="perm-total-disk" type="number" min="2" value="40" /></div>
+                <div class="field"><label for="perm-max-ingress">Download cap Mbps</label><input id="perm-max-ingress" type="number" min="0" value="0" title="0 = no guest-specific cap" /></div>
+                <div class="field"><label for="perm-max-egress">Upload cap Mbps</label><input id="perm-max-egress" type="number" min="0" value="0" title="0 = no guest-specific cap" /></div>
+              </div>
+              <div id="invite-nodes-wrap" class="field">
+                <label>Allowed nodes (none checked = all nodes)</label>
+                <div id="invite-node-checks" class="node-checks"></div>
+              </div>
+              <div class="form-actions"><button class="btn primary" type="submit">Create invite link</button></div>
+            </form>
+          </section>
+          <section class="panel" style="margin-top:14px">
+            <div class="panel-head"><div><h2>Pending invites</h2><p class="panel-sub">Share the link; revoked or used invites stop working.</p></div></div>
+            <div id="invites-list" class="list-stack"></div>
+          </section>
+          <section class="panel" style="margin-top:14px">
+            <div class="panel-head"><div><h2>Guest accounts</h2><p class="panel-sub" id="guests-sub">—</p></div></div>
+            <div id="guests-list" class="list-stack"></div>
+          </section>
+        </section>
+
+        <footer class="footer">
+          <span>Atrium · mesh hub</span>
+          <span id="footer-user">—</span>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Create instance modal -->
+    <div id="create-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="create-title">
+      <div class="modal create-modal">
+        <div class="modal-head">
+          <div>
+            <h2 id="create-title">New instance</h2>
+            <p class="panel-sub">Pick an image, give it resources, and launch.</p>
+          </div>
+          <button class="icon-btn modal-close" data-close="create-modal" type="button" aria-label="Close">✕</button>
+        </div>
+        <form id="create-form" class="modal-body">
+          <div class="field">
+            <label>Instance type</label>
+            <div class="segmented" id="kind-segmented">
+              <button type="button" class="segment active" data-kind="container">
+                <span class="segment-title">System container</span>
+                <span class="segment-sub">Shared kernel · lightweight</span>
+              </button>
+              <button type="button" class="segment" data-kind="vm">
+                <span class="segment-title">Virtual machine</span>
+                <span class="segment-sub">Own kernel · stronger isolation</span>
+              </button>
+            </div>
+            <p class="field-hint" id="kind-hint">System containers share the host kernel and start in seconds.</p>
+          </div>
+          <div class="field-row">
+            <div class="field grow">
+              <label for="create-name">Name</label>
+              <div class="input-with-btn">
+                <input id="create-name" type="text" placeholder="atrium-abc123" autocomplete="off" spellcheck="false" required />
+                <button id="random-name-btn" class="btn subtle small" type="button" title="Generate a name">↻</button>
+              </div>
+            </div>
+            <div class="field" id="create-node-wrap">
+              <label for="create-node">Node</label>
+              <select id="create-node" class="select-input"></select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Image</label>
+            <div id="image-grid" class="image-grid"></div>
+          </div>
+          <div class="field-row resources-row">
+            <div class="field"><label for="create-cpus">vCPUs</label><input id="create-cpus" type="number" min="1" max="64" step="1" value="1" required /></div>
+            <div class="field"><label for="create-memory">Memory (MiB)</label><input id="create-memory" type="number" min="128" max="65536" step="64" value="512" required /></div>
+            <div class="field"><label for="create-disk">Disk (GiB)</label><input id="create-disk" type="number" min="2" max="1000" step="1" value="8" required /></div>
+          </div>
+          <div class="field-row limit-row">
+            <div class="field"><label for="create-ingress">Download limit (Mbps)</label><input id="create-ingress" type="number" min="0" max="100000" step="1" placeholder="Unlimited" /></div>
+            <div class="field"><label for="create-egress">Upload limit (Mbps)</label><input id="create-egress" type="number" min="0" max="100000" step="1" placeholder="Unlimited" /></div>
+          </div>
+          <p class="field-hint limit-hint" id="limit-hint">Leave blank for unlimited bandwidth (unless a node budget is set).</p>
+          <label class="check-row">
+            <input id="create-start" type="checkbox" checked />
+            <span><strong>Start immediately</strong><small>Uncheck to create the instance in a stopped state.</small></span>
+          </label>
+          <div class="modal-foot">
+            <button type="button" class="btn ghost" data-close="create-modal">Cancel</button>
+            <button type="submit" id="create-submit" class="btn primary"><span class="btn-label">Create instance</span></button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Instance detail modal -->
+    <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-name">
+      <div class="modal detail-modal">
+        <div class="modal-head">
+          <div class="detail-heading">
+            <div id="detail-kind-icon" class="instance-icon large">⬡</div>
+            <div>
+              <h2 id="detail-name">instance</h2>
+              <div class="detail-badges" id="detail-badges"></div>
+            </div>
+          </div>
+          <button class="icon-btn modal-close" data-close="detail-modal" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body detail-body">
+          <div class="detail-actions" id="detail-actions"></div>
+          <div class="detail-grid" id="detail-info"></div>
+          <section class="detail-section">
+            <div class="section-head">
+              <h3>Bandwidth limits</h3>
+              <span class="tiny-note" id="limits-note">Mbps from the instance’s point of view</span>
+            </div>
+            <form id="limits-form" class="limits-form">
+              <label class="limit-field"><span>Download (ingress)</span><input id="limit-ingress" type="number" min="0" max="100000" step="1" placeholder="Unlimited" /></label>
+              <label class="limit-field"><span>Upload (egress)</span><input id="limit-egress" type="number" min="0" max="100000" step="1" placeholder="Unlimited" /></label>
+              <button class="btn subtle small" type="submit">Save limits</button>
+            </form>
+          </section>
+          <section class="detail-section">
+            <div class="section-head">
+              <h3>Snapshots</h3>
+              <div class="snap-create">
+                <input id="snap-name" type="text" placeholder="snap-name (optional)" autocomplete="off" spellcheck="false" />
+                <button id="snap-create-btn" class="btn subtle small" type="button">Create snapshot</button>
+              </div>
+            </div>
+            <div id="snapshots-list" class="snapshots-list"><p class="muted">Loading snapshots…</p></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Web console modal -->
+    <div id="console-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="console-title">
+      <div class="modal console-modal">
+        <div class="modal-head console-head">
+          <div class="console-heading">
+            <div id="console-icon" class="instance-icon">⬡</div>
+            <div style="min-width:0">
+              <h2 id="console-title">console</h2>
+              <div class="console-sub" id="console-sub">—</div>
+            </div>
+          </div>
+          <div class="console-head-actions">
+            <span id="console-status" class="conn-badge"><span class="dot"></span><span id="console-status-text">Connecting…</span></span>
+            <button id="console-reconnect" class="btn subtle small" type="button">Reconnect</button>
+            <button class="icon-btn modal-close" data-close="console-modal" type="button" aria-label="Close">✕</button>
+          </div>
+        </div>
+        <div class="console-body">
+          <div id="terminal" class="terminal-container"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="job-area" class="job-area"></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script src="/static/vendor/xterm.js"></script>
+    <script src="/static/vendor/addon-fit.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
