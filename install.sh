@@ -224,14 +224,19 @@ echo "Atrium installed."
 if [ "$MODE" != "node" ]; then
   IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   echo "  Hub:      http://${IP:-<server-ip>}:$PORT   (bound to $BIND_ADDR)"
-  echo "  Logs:     journalctl -u atrium-hub -f"
+  echo "  Enable:   sudo systemctl enable --now atrium-hub.service"
+  echo "  Status:   sudo systemctl status atrium-hub.service"
+  echo "  Logs:     sudo journalctl -u atrium-hub -f"
+  echo "  Manual:   $BIN hub --host $BIND_ADDR --port $PORT --db $STATE_DIR/atrium.db  (stop the service first)"
 fi
 if [ "$NODE_STARTED" = "1" ] && [ -f "$CONF_DIR/node.json" ]; then
   TOKEN="$(sed -n 's/.*"token": "\([^"]*\)".*/\1/p' "$CONF_DIR/node.json" | head -1)"
   echo "  Node API: http://127.0.0.1:$NODE_PORT  (local to the hub)"
   echo "  Node cfg: $CONF_DIR/node.json"
   echo "  Token:    $TOKEN"
-  echo "  Logs:     journalctl -u atrium-node -f"
+  echo "  Enable:   sudo systemctl enable --now atrium-node.service"
+  echo "  Logs:     sudo journalctl -u atrium-node -f"
+  echo "  Manual:   $BIN node --config $CONF_DIR/node.json --listen 127.0.0.1:$NODE_PORT  (stop the service first)"
 fi
 echo
 echo "Open the hub URL, create your mesh owner account, then add this node in Nodes using"
