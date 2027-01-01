@@ -1,12 +1,17 @@
-# Python
-__pycache__/
-*.py[cod]
+# Rust build output
+/target/
 
 # Runtime state and secrets
 node/node.json
+node.json
 app/data/
+*.db
+*.db-shm
+*.db-wal
 *.log
 *.pid
+dist/
 
-# Tests / scratch
+# Scratch
 .pytest_cache/
+.DS_Store
