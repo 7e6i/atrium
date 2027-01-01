@@ -63,7 +63,7 @@ ensure_incus() {
     if command -v apt-get >/dev/null 2>&1; then
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -y
-      if ! apt-get install -y --no-install-recommends incus; then
+      if ! apt-get install -y incus; then
         echo "Could not install Incus from the configured apt repositories." >&2
         return 1
       fi
@@ -170,7 +170,8 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  systemctl enable --now atrium-hub.service
+  systemctl enable atrium-hub.service
+  systemctl restart atrium-hub.service
 fi
 
 NODE_STARTED=0
@@ -196,7 +197,8 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
-    systemctl enable --now atrium-node.service
+    systemctl enable atrium-node.service
+    systemctl restart atrium-node.service
     NODE_STARTED=1
     sleep 1
   else
