@@ -2,7 +2,7 @@
 # Atrium installer — downloads a GitHub release binary, installs systemd services.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo bash
-#   sudo ./install.sh [--hub-only|--node-only] [--bind 0.0.0.0] [--port 7361] [--skip-incus]
+#   sudo ./install.sh [--both|--hub-only|--node-only] [--bind 0.0.0.0] [--port 7361] [--skip-incus]
 #   sudo ATRIUM_BINARY=target/release/atrium ./install.sh   # local build / dev
 #   sudo ./install.sh --uninstall
 set -euo pipefail
@@ -15,7 +15,7 @@ HUB_USER=atrium
 BIND_ADDR="${ATRIUM_BIND:-0.0.0.0}"
 PORT="${ATRIUM_PORT:-7361}"
 NODE_PORT="${ATRIUM_NODE_PORT:-7360}"
-MODE="both"
+MODE=""
 UNINSTALL=0
 INSTALL_INCUS=1
 LOCAL_BIN="${ATRIUM_BINARY:-}"
@@ -28,6 +28,7 @@ usage() {
 }
 while [ $# -gt 0 ]; do
   case "$1" in
+    --both|--all) MODE="both" ;;
     --hub-only) MODE="hub" ;;
     --node-only) MODE="node" ;;
     --bind) BIND_ADDR="$2"; shift ;;
@@ -42,7 +43,11 @@ done
 
 # Re-run as root so the user only authenticates once.
 if [ "$(id -u)" -ne 0 ]; then
-  exec sudo -E bash "$0" "${ORIG_ARGS[@]}"
+  if [ -f "$0" ]; then
+    exec sudo -E bash "$0" "${ORIG_ARGS[@]}"
+  fi
+  echo "Run the piped installer with sudo, e.g.: curl -fsSL ... | sudo bash" >&2
+  exit 1
 fi
 
 if [ "$UNINSTALL" = "1" ]; then
@@ -57,6 +62,36 @@ if ! command -v systemctl >/dev/null 2>&1; then
   echo "systemd is required for this installer." >&2
   exit 1
 fi
+
+choose_mode() {
+  if [ -n "$MODE" ]; then
+    echo "Install mode: $MODE"
+    return
+  fi
+  if [ -r /dev/tty ] && { true >/dev/tty; } 2>/dev/null; then
+    echo
+    echo "What should this machine run?"
+    echo "  1) Hub + node  — portal/control plane and an Incus node on this machine"
+    echo "  2) Hub only    — portal/control plane only (no Incus)"
+    echo "  3) Node only   — join this machine to an existing mesh as a node"
+    while true; do
+      read -r -p "Choose [1-3]: " choice < /dev/tty || exit 2
+      case "$choice" in
+        1) MODE="both"; break ;;
+        2) MODE="hub"; break ;;
+        3) MODE="node"; break ;;
+        *) echo "Please enter 1, 2, or 3." >/dev/tty ;;
+      esac
+    done
+    echo "Selected mode: $MODE"
+  else
+    echo "No install mode selected and no terminal is available." >&2
+    echo "Pass --both, --hub-only, or --node-only for non-interactive installs." >&2
+    exit 2
+  fi
+}
+
+choose_mode
 
 ensure_incus() {
   # Install Incus if missing, and always make sure dnsmasq is present

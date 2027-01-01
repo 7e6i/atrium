@@ -45,6 +45,8 @@ cd atrium
 sudo ./install.sh
 ```
 
+The installer asks whether this machine should run **Hub + node**, **Hub only**, or **Node only** (read from `/dev/tty`, so `curl | sudo bash` works interactively). In non-interactive environments it refuses to guess and requires one of `--both`, `--hub-only`, or `--node-only`.
+
 The installer:
 
 - re-runs itself with `sudo`
@@ -60,6 +62,7 @@ The installer:
 Useful installer options:
 
 ```bash
+sudo ./install.sh --both              # hub + node (skip the prompt)
 sudo ./install.sh --hub-only          # hub only, no Incus needed
 sudo ./install.sh --node-only         # node agent only
 sudo ./install.sh --skip-incus        # do not install Incus automatically
