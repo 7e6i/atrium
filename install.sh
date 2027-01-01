@@ -98,16 +98,16 @@ ensure_incus() {
   # Initialize Incus idempotently: storage pool, bridge, default profile, images remote.
   # (This also repairs a partial init, e.g. if dnsmasq was missing during an earlier run.)
   echo "Ensuring Incus storage pool, bridge and profile..."
-  if ! incus storage show default >/dev/null 2>&1; then
-    incus storage create default dir >/dev/null || true
+  if ! incus storage show default </dev/null >/dev/null 2>&1; then
+    incus storage create default dir </dev/null >/dev/null || true
   fi
-  if ! incus network show incusbr0 >/dev/null 2>&1; then
-    incus network create incusbr0 --type=bridge >/dev/null || true
+  if ! incus network show incusbr0 </dev/null >/dev/null 2>&1; then
+    incus network create incusbr0 --type=bridge </dev/null >/dev/null || true
   fi
-  incus profile device add default root disk path=/ pool=default >/dev/null 2>&1 || true
-  incus profile device add default eth0 nic network=incusbr0 name=eth0 >/dev/null 2>&1 || true
-  incus remote add images https://images.linuxcontainers.org --protocol simplestreams --public >/dev/null 2>&1 || true
-  if ! incus storage show default >/dev/null 2>&1 || ! incus network show incusbr0 >/dev/null 2>&1; then
+  incus profile device add default root disk path=/ pool=default </dev/null >/dev/null 2>&1 || true
+  incus profile device add default eth0 nic network=incusbr0 name=eth0 </dev/null >/dev/null 2>&1 || true
+  incus remote add images https://images.linuxcontainers.org --protocol simplestreams --public </dev/null >/dev/null 2>&1 || true
+  if ! incus storage show default >/dev/null 2>&1 || ! incus network show incusbr0 </dev/null >/dev/null 2>&1; then
     echo "Incus initialization failed. Check 'incus storage list' and 'incus network list' as root." >&2
     return 1
   fi
