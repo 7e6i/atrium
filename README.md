@@ -93,11 +93,37 @@ cd ~/Documents/atrium/app
 
 The hub listens on `http://127.0.0.1:8787` by default and creates `app/data/atrium.db` on first start.
 
-Environment overrides:
+Bind to another address/port from the CLI:
 
 ```bash
-ATRIUM_APP_HOST=127.0.0.1 ATRIUM_APP_PORT=8787 ATRIUM_DB=/path/to/atrium.db ./run.sh
+# Listen on all interfaces so you can reach the portal from another PC on your LAN/VPN
+./run.sh --host 0.0.0.0 --port 8787
+
+# Or use a custom database path
+./run.sh --host 0.0.0.0 --port 8787 --db /var/lib/atrium/atrium.db
 ```
+
+Environment overrides still work too (`ATRIUM_APP_HOST`, `ATRIUM_APP_PORT`, `ATRIUM_DB`); CLI flags take precedence.
+
+> **Security:** binding to `0.0.0.0` serves plain HTTP. Use it only on a trusted LAN/Tailscale interface, or put Caddy / a TLS reverse proxy / Cloudflare Tunnel in front before exposing it beyond your private network. Do not expose the node agent (`node/`, port 8790) to guests or the public internet.
+
+### Install on a server from GitHub
+
+```bash
+git clone https://github.com/7e6i/atrium.git
+cd atrium
+
+# Prerequisites: Linux + Incus initialized + Python 3.11+
+# Start the node agent (creates node/node.json with a token)
+cd node && ./run.sh &
+
+# Start the hub bound to all interfaces
+cd ../app && ./run.sh --host 0.0.0.0 --port 8787
+```
+
+Then open `http://<server-ip>:8787` from your PC. If the hub runs on a different machine from the node, make the node reachable to the hub by binding the node to a Tailscale/LAN address (`node/run.sh --listen 100.x.y.z:8790` or edit `node/node.json`).
+
+There is no packaged installer or systemd unit generator yet; the commands above are the current install path.
 
 ### 3. Open the portal
 

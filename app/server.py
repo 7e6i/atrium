@@ -8,6 +8,7 @@ browsers only ever talk to this hub.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import hmac
@@ -1840,6 +1841,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global HOST, PORT, DB_PATH
+    parser = argparse.ArgumentParser(description="Atrium mesh hub (control plane + web portal).")
+    parser.add_argument("--host", default=HOST, help="Address to bind (default: 127.0.0.1; use 0.0.0.0 to listen on all interfaces)")
+    parser.add_argument("--port", type=int, default=PORT, help=f"Port to listen on (default: {PORT})")
+    parser.add_argument("--db", default=str(DB_PATH), help="Path to the SQLite database")
+    args = parser.parse_args()
+    HOST, PORT, DB_PATH = args.host, args.port, Path(args.db)
     init_db()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Atrium hub listening on http://{HOST}:{PORT}", flush=True)

@@ -9,6 +9,7 @@ address in a real mesh.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import codecs
 import fcntl
@@ -889,6 +890,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global CONFIG, CONFIG_PATH
+    parser = argparse.ArgumentParser(description="Atrium node agent (API-only Incus service).")
+    parser.add_argument("--config", default=str(CONFIG_PATH), help=f"Path to node config (default: {CONFIG_PATH})")
+    parser.add_argument("--listen", default=None, help="Override bind address, e.g. 127.0.0.1:8790 or 100.x.y.z:8790")
+    args = parser.parse_args()
+    CONFIG_PATH = Path(args.config)
+    CONFIG = load_config()
+    if args.listen:
+        CONFIG["listen"] = args.listen
+    if ":" not in str(CONFIG.get("listen", "")):
+        raise SystemExit("Listen address must be in host:port form.")
     host, _, port_text = str(CONFIG["listen"]).rpartition(":")
     host = host.strip("[]") or "127.0.0.1"
     port = int(port_text)
