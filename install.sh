@@ -59,17 +59,19 @@ if ! command -v systemctl >/dev/null 2>&1; then
 fi
 
 ensure_incus() {
-  if ! command -v incus >/dev/null 2>&1; then
-    echo "Incus not found — installing it..."
+  # Install Incus if missing, and always make sure dnsmasq is present
+  # (Incus needs it to create the bridge; some Debian installs skip recommends).
+  if ! command -v incus >/dev/null 2>&1 || ! command -v dnsmasq >/dev/null 2>&1; then
+    echo "Installing Incus dependencies..."
     if command -v apt-get >/dev/null 2>&1; then
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -y
       if ! apt-get install -y incus dnsmasq-base; then
-        echo "Could not install Incus from the configured apt repositories." >&2
+        echo "Could not install Incus/dnsmasq-base from the configured apt repositories." >&2
         return 1
       fi
     elif command -v pacman >/dev/null 2>&1; then
-      pacman -Sy --noconfirm --needed incus || return 1
+      pacman -Sy --noconfirm --needed incus dnsmasq || return 1
     elif command -v dnf >/dev/null 2>&1; then
       dnf install -y incus dnsmasq || return 1
     else
@@ -78,6 +80,7 @@ ensure_incus() {
     fi
   fi
   command -v incus >/dev/null 2>&1 || return 1
+  command -v dnsmasq >/dev/null 2>&1 || { echo "dnsmasq is still missing; cannot create Incus bridge." >&2; return 1; }
 
   # Incus unprivileged containers need a subordinate UID/GID range for root.
   if ! grep -q '^root:' /etc/subuid 2>/dev/null; then
