@@ -31,7 +31,7 @@ atrium/
 
 ## Install on a server (from GitHub releases)
 
-Prerequisites: Linux with systemd; **Incus installed and initialized** for the node agent; Python is no longer required.
+Prerequisites: Linux with systemd; Python is no longer required. If Incus is missing on the node machine, `install.sh` installs it automatically on Debian/Ubuntu (apt), Arch (pacman), and Fedora (dnf), adds the root subordinate UID/GID range, initializes a default storage pool + `incusbr0`, and allows `incusbr0` through UFW if UFW is active.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo bash
@@ -54,6 +54,7 @@ The installer:
 - installs and starts two systemd services:
   - `atrium-hub.service` → `atrium hub --host 0.0.0.0 --port 8787 --db /var/lib/atrium/atrium.db`
   - `atrium-node.service` → `atrium node --config /etc/atrium/node.json` (when Incus is present)
+- installs and initializes Incus when missing (unless `--skip-incus` or `--hub-only`), adds `incus-admin` group membership for the invoking user, and opens UFW for `incusbr0` if UFW is active
 - creates `/etc/atrium/node.json` on first node start and prints its token
 
 Useful installer options:
@@ -61,6 +62,7 @@ Useful installer options:
 ```bash
 sudo ./install.sh --hub-only          # hub only, no Incus needed
 sudo ./install.sh --node-only         # node agent only
+sudo ./install.sh --skip-incus        # do not install Incus automatically
 sudo ./install.sh --bind 0.0.0.0 --port 8787
 sudo ATRIUM_VERSION=v0.3.0 ./install.sh
 sudo ATRIUM_BINARY=target/release/atrium ./install.sh   # install a local build

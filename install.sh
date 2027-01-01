@@ -2,7 +2,7 @@
 # Atrium installer — downloads a GitHub release binary, installs systemd services.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo bash
-#   sudo ./install.sh [--hub-only|--node-only] [--bind 0.0.0.0] [--port 8787]
+#   sudo ./install.sh [--hub-only|--node-only] [--bind 0.0.0.0] [--port 8787] [--skip-incus]
 #   sudo ATRIUM_BINARY=target/release/atrium ./install.sh   # local build / dev
 #   sudo ./install.sh --uninstall
 set -euo pipefail
@@ -16,12 +16,13 @@ BIND_ADDR="${ATRIUM_BIND:-0.0.0.0}"
 PORT="${ATRIUM_PORT:-8787}"
 MODE="both"
 UNINSTALL=0
+INSTALL_INCUS=1
 LOCAL_BIN="${ATRIUM_BINARY:-}"
 
 ORIG_ARGS=("$@")
 
 usage() {
-  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 }
 while [ $# -gt 0 ]; do
@@ -31,6 +32,7 @@ while [ $# -gt 0 ]; do
     --bind) BIND_ADDR="$2"; shift ;;
     --port) PORT="$2"; shift ;;
     --uninstall) UNINSTALL=1 ;;
+    --skip-incus) INSTALL_INCUS=0 ;;
     -h|--help) usage ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -54,6 +56,62 @@ if ! command -v systemctl >/dev/null 2>&1; then
   echo "systemd is required for this installer." >&2
   exit 1
 fi
+
+ensure_incus() {
+  if ! command -v incus >/dev/null 2>&1; then
+    echo "Incus not found — installing it..."
+    if command -v apt-get >/dev/null 2>&1; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -y
+      if ! apt-get install -y --no-install-recommends incus; then
+        echo "Could not install Incus from the configured apt repositories." >&2
+        return 1
+      fi
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -Sy --noconfirm --needed incus || return 1
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf install -y incus || return 1
+    else
+      echo "No supported package manager found to install Incus (tried apt, pacman, dnf)." >&2
+      return 1
+    fi
+  fi
+  command -v incus >/dev/null 2>&1 || return 1
+
+  # Incus unprivileged containers need a subordinate UID/GID range for root.
+  if ! grep -q '^root:' /etc/subuid 2>/dev/null; then
+    echo 'root:1000000:1000000000' >> /etc/subuid
+  fi
+  if ! grep -q '^root:' /etc/subgid 2>/dev/null; then
+    echo 'root:1000000:1000000000' >> /etc/subgid
+  fi
+
+  systemctl enable --now incus.socket >/dev/null 2>&1 || true
+  if systemctl list-unit-files incus.service >/dev/null 2>&1; then
+    systemctl restart incus.service >/dev/null 2>&1 || true
+  fi
+
+  if ! incus storage list --format json 2>/dev/null | grep -q '"name"'; then
+    echo "Initializing Incus (default storage pool + incusbr0 bridge)..."
+    if ! incus admin init --minimal; then
+      echo "Incus initialization failed. Run 'incus admin init' manually and re-run this installer." >&2
+      return 1
+    fi
+  fi
+
+  # If UFW is enforcing, let the Incus bridge handle DHCP/DNS and instance traffic.
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow in on incusbr0 >/dev/null 2>&1 || true
+    ufw route allow in on incusbr0 >/dev/null 2>&1 || true
+    ufw route allow out on incusbr0 >/dev/null 2>&1 || true
+  fi
+
+  if [ -n "${SUDO_USER:-}" ] && getent group incus-admin >/dev/null 2>&1 && id "$SUDO_USER" >/dev/null 2>&1; then
+    usermod -aG incus-admin "$SUDO_USER" >/dev/null 2>&1 || true
+    echo "Added $SUDO_USER to the incus-admin group (log out/in for CLI access)."
+  fi
+  return 0
+}
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -117,6 +175,9 @@ fi
 
 NODE_STARTED=0
 if [ "$MODE" != "hub" ]; then
+  if [ "$INSTALL_INCUS" = "1" ]; then
+    ensure_incus || true
+  fi
   if command -v incus >/dev/null 2>&1; then
     cat > /etc/systemd/system/atrium-node.service <<EOF
 [Unit]
@@ -140,8 +201,9 @@ EOF
     sleep 1
   else
     echo
-    echo "Incus was not found, so the node agent service was skipped."
+    echo "Incus is unavailable, so the node agent service was skipped."
     echo "Install and initialize Incus, then re-run: sudo ./install.sh --node-only"
+    if [ "$MODE" = "node" ]; then exit 1; fi
   fi
 fi
 
