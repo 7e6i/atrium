@@ -2,7 +2,7 @@
 # Atrium installer — downloads a GitHub release binary, installs systemd services.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/7e6i/atrium/main/install.sh | sudo bash
-#   sudo ./install.sh [--hub-only|--node-only] [--bind 0.0.0.0] [--port 8787] [--skip-incus]
+#   sudo ./install.sh [--hub-only|--node-only] [--bind 0.0.0.0] [--port 7361] [--skip-incus]
 #   sudo ATRIUM_BINARY=target/release/atrium ./install.sh   # local build / dev
 #   sudo ./install.sh --uninstall
 set -euo pipefail
@@ -13,7 +13,8 @@ CONF_DIR=/etc/atrium
 STATE_DIR=/var/lib/atrium
 HUB_USER=atrium
 BIND_ADDR="${ATRIUM_BIND:-0.0.0.0}"
-PORT="${ATRIUM_PORT:-8787}"
+PORT="${ATRIUM_PORT:-7361}"
+NODE_PORT="${ATRIUM_NODE_PORT:-7360}"
 MODE="both"
 UNINSTALL=0
 INSTALL_INCUS=1
@@ -63,14 +64,14 @@ ensure_incus() {
     if command -v apt-get >/dev/null 2>&1; then
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -y
-      if ! apt-get install -y incus; then
+      if ! apt-get install -y incus dnsmasq-base; then
         echo "Could not install Incus from the configured apt repositories." >&2
         return 1
       fi
     elif command -v pacman >/dev/null 2>&1; then
       pacman -Sy --noconfirm --needed incus || return 1
     elif command -v dnf >/dev/null 2>&1; then
-      dnf install -y incus || return 1
+      dnf install -y incus dnsmasq || return 1
     else
       echo "No supported package manager found to install Incus (tried apt, pacman, dnf)." >&2
       return 1
@@ -91,12 +92,21 @@ ensure_incus() {
     systemctl restart incus.service >/dev/null 2>&1 || true
   fi
 
-  if ! incus storage list --format json 2>/dev/null | grep -q '"name"'; then
-    echo "Initializing Incus (default storage pool + incusbr0 bridge)..."
-    if ! incus admin init --minimal; then
-      echo "Incus initialization failed. Run 'incus admin init' manually and re-run this installer." >&2
-      return 1
-    fi
+  # Initialize Incus idempotently: storage pool, bridge, default profile, images remote.
+  # (This also repairs a partial init, e.g. if dnsmasq was missing during an earlier run.)
+  echo "Ensuring Incus storage pool, bridge and profile..."
+  if ! incus storage show default >/dev/null 2>&1; then
+    incus storage create default dir >/dev/null || true
+  fi
+  if ! incus network show incusbr0 >/dev/null 2>&1; then
+    incus network create incusbr0 --type=bridge >/dev/null || true
+  fi
+  incus profile device add default root disk path=/ pool=default >/dev/null 2>&1 || true
+  incus profile device add default eth0 nic network=incusbr0 name=eth0 >/dev/null 2>&1 || true
+  incus remote add images https://images.linuxcontainers.org --protocol simplestreams --public >/dev/null 2>&1 || true
+  if ! incus storage show default >/dev/null 2>&1 || ! incus network show incusbr0 >/dev/null 2>&1; then
+    echo "Incus initialization failed. Check 'incus storage list' and 'incus network list' as root." >&2
+    return 1
   fi
 
   # If UFW is enforcing, let the Incus bridge handle DHCP/DNS and instance traffic.
@@ -189,7 +199,7 @@ Wants=network-online.target incus.socket
 [Service]
 Type=simple
 User=root
-ExecStart=$BIN node --config $CONF_DIR/node.json
+ExecStart=$BIN node --config $CONF_DIR/node.json --listen 127.0.0.1:$NODE_PORT
 Restart=on-failure
 RestartSec=2
 
@@ -218,12 +228,12 @@ if [ "$MODE" != "node" ]; then
 fi
 if [ "$NODE_STARTED" = "1" ] && [ -f "$CONF_DIR/node.json" ]; then
   TOKEN="$(sed -n 's/.*"token": "\([^"]*\)".*/\1/p' "$CONF_DIR/node.json" | head -1)"
-  echo "  Node API: http://127.0.0.1:8790  (local to the hub)"
+  echo "  Node API: http://127.0.0.1:$NODE_PORT  (local to the hub)"
   echo "  Node cfg: $CONF_DIR/node.json"
   echo "  Token:    $TOKEN"
   echo "  Logs:     journalctl -u atrium-node -f"
 fi
 echo
 echo "Open the hub URL, create your mesh owner account, then add this node in Nodes using"
-echo "URL http://127.0.0.1:8790 and the token above."
+echo "URL http://127.0.0.1:$NODE_PORT and the token above."
 echo "Note: binding 0.0.0.0 serves plain HTTP; use it on a trusted LAN/VPN or put TLS in front."

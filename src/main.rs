@@ -20,7 +20,7 @@ enum Commands {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
         /// Port to listen on
-        #[arg(long, default_value_t = 8787)]
+        #[arg(long, default_value_t = 7361)]
         port: u16,
         /// Path to the SQLite database
         #[arg(long, default_value = "atrium.db")]
@@ -31,7 +31,7 @@ enum Commands {
         /// Path to node.json config (created if missing)
         #[arg(long, default_value = "node.json")]
         config: String,
-        /// Override listen address, e.g. 127.0.0.1:8790
+        /// Override listen address, e.g. 127.0.0.1:7360
         #[arg(long)]
         listen: Option<String>,
     },

@@ -51,7 +51,7 @@ fn load_or_create_config(path: &FsPath) -> Result<NodeConfig, String> {
             .unwrap_or_else(|| "node".to_string());
         let cfg = NodeConfig {
             name: hostname,
-            listen: "127.0.0.1:8790".to_string(),
+            listen: "127.0.0.1:7360".to_string(),
             token: random_hex(32),
             zone: String::new(),
         };

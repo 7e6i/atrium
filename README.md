@@ -52,7 +52,7 @@ The installer:
 - installs `/usr/local/bin/atrium`
 - creates the `atrium` system user and `/var/lib/atrium`
 - installs and starts two systemd services:
-  - `atrium-hub.service` → `atrium hub --host 0.0.0.0 --port 8787 --db /var/lib/atrium/atrium.db`
+  - `atrium-hub.service` → `atrium hub --host 0.0.0.0 --port 7361 --db /var/lib/atrium/atrium.db`
   - `atrium-node.service` → `atrium node --config /etc/atrium/node.json` (when Incus is present)
 - installs and initializes Incus when missing (unless `--skip-incus` or `--hub-only`), adds `incus-admin` group membership for the invoking user, and opens UFW for `incusbr0` if UFW is active
 - creates `/etc/atrium/node.json` on first node start and prints its token
@@ -63,18 +63,18 @@ Useful installer options:
 sudo ./install.sh --hub-only          # hub only, no Incus needed
 sudo ./install.sh --node-only         # node agent only
 sudo ./install.sh --skip-incus        # do not install Incus automatically
-sudo ./install.sh --bind 0.0.0.0 --port 8787
+sudo ./install.sh --bind 0.0.0.0 --port 7361
 sudo ATRIUM_VERSION=v0.3.0 ./install.sh
 sudo ATRIUM_BINARY=target/release/atrium ./install.sh   # install a local build
 sudo ./install.sh --uninstall
 ```
 
-After install, open `http://<server-ip>:8787`, create the mesh owner account, then go to **Nodes → Add a node** and enter:
+After install, open `http://<server-ip>:7361`, create the mesh owner account, then go to **Nodes → Add a node** and enter:
 
-- URL: `http://127.0.0.1:8790`
+- URL: `http://127.0.0.1:7360`
 - Token: printed by the installer (or in `/etc/atrium/node.json`)
 
-> **Security:** binding to `0.0.0.0` serves plain HTTP. Use it on a trusted LAN/Tailscale, or put Caddy/Cloudflare Tunnel/TLS in front. Never expose the node agent port `8790` to guests or the public internet.
+> **Security:** binding to `0.0.0.0` serves plain HTTP. Use it on a trusted LAN/Tailscale, or put Caddy/Cloudflare Tunnel/TLS in front. Never expose the node agent port `7360` to guests or the public internet.
 
 ## Build from source
 
@@ -85,10 +85,10 @@ cargo build --release
 ./target/release/atrium --help
 
 # hub
-./target/release/atrium hub --host 0.0.0.0 --port 8787 --db ./atrium.db
+./target/release/atrium hub --host 0.0.0.0 --port 7361 --db ./atrium.db
 
 # node (must access the Incus socket; e.g. incus-admin group or root)
-./target/release/atrium node --config ./node.json --listen 127.0.0.1:8790
+./target/release/atrium node --config ./node.json --listen 127.0.0.1:7360
 ```
 
 `atrium node` creates the config file with a random token on first run and prints the token. `atrium hub` creates the SQLite schema on first run.
@@ -97,15 +97,15 @@ cargo build --release
 
 ```bash
 mkdir -p /tmp/atrium-dev
-./target/release/atrium node --config /tmp/atrium-dev/node.json --listen 127.0.0.1:8790 &
-./target/release/atrium hub --host 0.0.0.0 --port 8787 --db /tmp/atrium-dev/atrium.db &
+./target/release/atrium node --config /tmp/atrium-dev/node.json --listen 127.0.0.1:7360 &
+./target/release/atrium hub --host 0.0.0.0 --port 7361 --db /tmp/atrium-dev/atrium.db &
 ```
 
 ## CLI
 
 ```text
-atrium hub  [--host 127.0.0.1] [--port 8787] [--db atrium.db]
-atrium node [--config node.json] [--listen 127.0.0.1:8790]
+atrium hub  [--host 127.0.0.1] [--port 7361] [--db atrium.db]
+atrium node [--config node.json] [--listen 127.0.0.1:7360]
 ```
 
 ## Release workflow
